@@ -18,7 +18,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: spark-master
-          image: gh-spark:3.5.5
+          image: gh-spark:3.5.5-iceberg1.10.0
           imagePullPolicy: IfNotPresent
           command:
             - /opt/spark/bin/spark-class
@@ -81,7 +81,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: spark-worker
-          image: gh-spark:3.5.5
+          image: gh-spark:3.5.5-iceberg1.10.0
           imagePullPolicy: IfNotPresent
           command:
             - /opt/spark/bin/spark-class

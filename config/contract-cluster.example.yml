@@ -20,12 +20,21 @@
     "s3_region": "us-east-1",
     "s3_path_style_access": true,
     "s3_access_key_env": "AWS_ACCESS_KEY_ID",
-    "s3_secret_key_env": "AWS_SECRET_ACCESS_KEY"
+    "s3_secret_key_env": "AWS_SECRET_ACCESS_KEY",
+    "spark_raw_dir": "s3a://raw"
   },
   "spark": {
-    "master": "k8s://https://kubernetes.default.svc",
+    "master": "spark://spark-master:7077",
     "session_timezone": "UTC",
-    "shuffle_partitions": 32
+    "shuffle_partitions": 32,
+    "driver_memory": "768m",
+    "executor_memory": "512m",
+    "executor_cores": 1,
+    "executor_instances": 1,
+    "job_timeout_seconds": 900,
+    "kubeconfig_path": "data/kubeconfig.yml",
+    "driver_memory_overhead": "512m",
+    "cache_batch_rows": 128
   },
   "iceberg": {
     "catalog_name": "gh_ecosystem",
@@ -56,5 +65,9 @@
     ],
     "raw_budget_bytes": 68719476736,
     "evidence_path": "/workspace/results/issue_3_capacity.json"
+  },
+  "bronze": {
+    "evidence_path": "results/issue_13_bronze_cluster.json",
+    "trino_url": "http://trino:8080"
   }
 }

@@ -20,14 +20,14 @@ PY      ?= python3
 SPARK   ?= spark-submit
 KUBECTL ?= kubectl
 
-export PYTHONPATH := src
+export PYTHONPATH := src$(if $(SPARK_HOME),:$(SPARK_HOME)/python:$(wildcard $(SPARK_HOME)/python/lib/py4j*.zip),)
 
 # Usage: $(call require,path/to/file)  -> fails fast when the file does not exist
 define require
 	@[ -e $(1) ] || { printf 'not implemented yet: %s\n' '$(1)'; exit 1; }
 endef
 
-.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-silver test-gold test-serving bronze silver gold serve all exp fault doctor up down
+.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-platform test-silver test-gold test-serving bronze silver gold serve all exp fault doctor up down
 
 help: ## list targets
 	@printf 'targets (CONFIG=%s):\n' '$(CONFIG)'
@@ -49,7 +49,7 @@ check: ## markdown allowlist, no data files and results header
 	|| printf 'OK: no untracked data files outside data/\n'
 	@$(PY) -m gh_ecosystem.status --check-results
 
-test: test-contracts test-capacity test-ingest test-status test-bronze test-silver test-gold test-serving ## run all network-free tests
+test: test-contracts test-capacity test-ingest test-status test-bronze test-spark-runtime test-platform test-silver test-gold test-serving ## run all network-free tests
 
 inspect: ## inspect one GH Archive hour and record its schema
 	$(call require,src/gh_ecosystem/inspect.py)
@@ -86,6 +86,16 @@ test-status: ## exercise the status table and results-header check
 test-bronze: ## exercise bronze projection, partitioning and payload retention
 	$(PY) -m unittest discover -s tests -p 'test_bronze.py' -v
 
+test-spark-runtime: ## validate shared Spark/Iceberg runtime settings without a cluster
+	$(PY) -m unittest discover -s tests -p 'test_spark_runtime.py' -v
+	$(PY) -m unittest discover -s tests -p 'test_spark_submit.py' -v
+
+test-platform: ## exercise cross-platform host resource checks
+	$(PY) -m unittest discover -s tests -p 'test_platform.py' -v
+
+test-bronze-spark: ## run real Spark/Iceberg regression tests (requires the Spark runtime)
+	BRONZE_SPARK_TEST=1 $(PY) -m unittest discover -s tests -p 'test_bronze.py' -v
+
 test-silver: ## exercise silver deduplication and typed PushEvent extraction
 	$(PY) -m unittest discover -s tests -p 'test_silver.py' -v
 
@@ -97,7 +107,7 @@ test-serving: ## exercise Trino/Superset serving orchestration without cluster a
 
 bronze: ## raw .json.gz -> bronze.events; SCOPE_HOUR=... for one UTC hour
 	$(call require,jobs/build_bronze.py)
-	$(SPARK) jobs/build_bronze.py --config $(CONFIG) $(if $(SCOPE_HOUR),--hour $(SCOPE_HOUR),)
+	$(PY) -m gh_ecosystem.spark_submit --config $(CONFIG) $(if $(SCOPE_HOUR),--hour $(SCOPE_HOUR),)
 
 silver: ## bronze -> silver typed tables, always deduplicated globally
 	$(call require,jobs/build_silver.py)

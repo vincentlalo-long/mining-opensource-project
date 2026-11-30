@@ -106,9 +106,9 @@ def serve(config_path, hour):
         raise RuntimeError(f"Superset verification returned no rows: {superset_result}")
 
     resolved_config = config_path.resolve()
-    config_label = str(resolved_config.relative_to(ROOT)) if resolved_config.is_relative_to(ROOT) else str(config_path)
+    config_label = resolved_config.relative_to(ROOT).as_posix() if resolved_config.is_relative_to(ROOT) else config_path.as_posix()
     resolved_gold = gold_path.resolve()
-    gold_label = str(resolved_gold.relative_to(ROOT)) if resolved_gold.is_relative_to(ROOT) else str(gold_path)
+    gold_label = resolved_gold.relative_to(ROOT).as_posix() if resolved_gold.is_relative_to(ROOT) else gold_path.as_posix()
     evidence = {
         "issue": "https://github.com/vincentlalo-long/mining-opensource-project/issues/4",
         "run_id": str(uuid.uuid4()),

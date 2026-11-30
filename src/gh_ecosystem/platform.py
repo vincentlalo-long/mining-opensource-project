@@ -13,6 +13,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from gh_ecosystem.contracts import validate_contract
 from gh_ecosystem.ingest import load_config
@@ -21,7 +22,7 @@ from gh_ecosystem.ingest import load_config
 ROOT = Path(__file__).resolve().parents[2]
 CLUSTER = "gh"
 NAMESPACE = "gh"
-SPARK_IMAGE = "gh-spark:3.5.5"
+SPARK_IMAGE = "gh-spark:3.5.5-iceberg1.10.0"
 SUPERSET_IMAGE = "gh-superset:4.1.2"
 DEFAULT_HOUR = "2024-01-01-0"
 REQUIRED_PORTS = (9000, 8080, 8088)
@@ -66,6 +67,20 @@ def port_is_free(port):
 
 
 def available_memory_bytes():
+    if os.name == "nt":
+        import ctypes
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong),
+                        *[(name, ctypes.c_ulonglong) for name in
+                          ("total_physical", "available_physical", "total_page", "available_page",
+                           "total_virtual", "available_virtual", "available_extended")]]
+
+        status = MemoryStatus()
+        status.length = ctypes.sizeof(status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            raise OSError("Could not read available physical memory")
+        return status.available_physical
     for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
         if line.startswith("MemAvailable:"):
             return int(line.split()[1]) * 1024
@@ -117,9 +132,7 @@ def doctor(_config):
     check("docker", lambda: run(["docker", "info"], capture=True).stdout.splitlines()[0])
     check("k3d", lambda: run(["k3d", "version"], capture=True).stdout.splitlines()[0])
     check("kubectl", lambda: run(["kubectl", "version", "--client"], capture=True).stdout.splitlines()[0])
-    for port in REQUIRED_PORTS:
-        check(f"port {port}", lambda port=port: "free" if port_is_free(port) else (_ for _ in ()).throw(
-            CheckError(f"port {port} is already in use")))
+    # Services are ClusterIP-only; no host ports are reserved by these manifests.
     check("disk", lambda: f"{shutil.disk_usage(ROOT).free / 1024**3:.1f} GiB free" if shutil.disk_usage(ROOT).free >= MIN_DISK_BYTES
           else (_ for _ in ()).throw(CheckError(f"need at least {MIN_DISK_BYTES / 1024**3:.0f} GiB free")))
     check("memory", lambda: f"{available_memory_bytes() / 1024**3:.1f} GiB available" if available_memory_bytes() >= MIN_MEMORY_BYTES
@@ -138,6 +151,18 @@ def cluster_exists():
     return result.returncode == 0 and CLUSTER in result.stdout
 
 
+def ensure_kubeconfig():
+    """Use the configured task-local kubeconfig instead of shell-specific home directories."""
+    path = Path(os.environ["KUBECONFIG"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    run(["k3d", "kubeconfig", "merge", CLUSTER, "--output", str(path), "--kubeconfig-switch-context"])
+    server = run(["kubectl", "config", "view", "-o", "jsonpath={.clusters[0].cluster.server}"], capture=True).stdout.strip()
+    parsed = urlsplit(server)
+    if os.name == "nt" and parsed.hostname == "host.docker.internal":
+        local = urlunsplit((parsed.scheme, f"127.0.0.1:{parsed.port}", parsed.path, "", ""))
+        run(["kubectl", "config", "set-cluster", "k3d-" + CLUSTER, "--server=" + local])
+
+
 def kubectl(*args, **kwargs):
     return run(["kubectl", "-n", NAMESPACE, *args], **kwargs)
 
@@ -151,12 +176,13 @@ def wait_job(name, timeout="240s"):
 
 
 def upload_smoke_fixture(hour, config):
-    raw = ROOT / f"data/raw/{hour}.json.gz"
+    settings = load_config(config)
+    raw = ROOT / settings["storage"]["raw_dir"] / f"{hour}.json.gz"
     if not raw.exists():
         run([sys.executable, "-m", "gh_ecosystem.ingest", "--hour", hour, "--config", str(config)])
     pod = kubectl("get", "pod", "-l", "app=minio", "-o", "jsonpath={.items[0].metadata.name}",
                   capture=True).stdout.strip()
-    run(["kubectl", "-n", NAMESPACE, "cp", str(raw), f"{pod}:/tmp/{hour}.json.gz"])
+    run(["kubectl", "-n", NAMESPACE, "cp", os.path.relpath(raw, ROOT).replace("\\", "/"), f"{pod}:/tmp/{hour}.json.gz"])
     kubectl("exec", pod, "--", "sh", "-c",
             f'mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" && '
             f'mc cp /tmp/{hour}.json.gz local/raw/{hour}.json.gz')
@@ -243,6 +269,7 @@ def up(config, hour):
         return 1
     if not cluster_exists():
         run(["k3d", "cluster", "create", "--config", str(ROOT / "k8s/k3d-config.yaml")])
+    ensure_kubeconfig()
     run(["docker", "build", "-t", SPARK_IMAGE, "-f", str(ROOT / "k8s/spark/Dockerfile"), str(ROOT / "k8s/spark")])
     run(["k3d", "image", "import", SPARK_IMAGE, "-c", CLUSTER])
     run(["docker", "build", "-t", SUPERSET_IMAGE, "-f", str(ROOT / "k8s/superset/Dockerfile"), str(ROOT / "k8s/superset")])
@@ -339,6 +366,8 @@ def main(argv=None):
     up_parser.add_argument("--hour", default=DEFAULT_HOUR)
     subparsers.add_parser("down", help="delete the k3d cluster")
     args = parser.parse_args(argv)
+    settings = load_config(args.config)
+    os.environ["KUBECONFIG"] = str(ROOT / settings["spark"]["kubeconfig_path"])
     try:
         if args.command == "doctor":
             return 0 if doctor(args.config) else 1

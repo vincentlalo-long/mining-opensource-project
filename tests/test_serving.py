@@ -102,7 +102,8 @@ class ServingTests(unittest.TestCase):
                 "\n".join(json.dumps(row) for row in rows) + "\n",
                 encoding="utf-8",
             )
-            config_path = root / "config.json"
+            config_path = root / "config" / "local.yml"
+            config_path.parent.mkdir()
             config_path.write_text(
                 json.dumps({
                     "storage": {"raw_dir": str(root / "custom_zone" / "raw"), "buckets": {"gold": "gold_bucket"}},
@@ -122,6 +123,7 @@ class ServingTests(unittest.TestCase):
             load_mock.assert_called_once_with(rows, file_format="PARQUET")
             saved = json.loads((root / "results" / "issue_4_serving.json").read_text(encoding="utf-8"))
             self.assertEqual(saved, evidence)
+            self.assertEqual(saved["config"], "config/local.yml")
             self.assertEqual(saved["gold_file"], "custom_zone/gold_bucket/event_volume_daily/event_date=2024-01-01/volume.jsonl")
             self.assertEqual(saved["gold_rows"], 2)
             self.assertEqual(saved["gold_event_count"], 13)
@@ -133,6 +135,31 @@ class ServingTests(unittest.TestCase):
             ):
                 with self.assertRaises(RuntimeError):
                     serving.serve(config_path, "2024-01-01-0")
+
+    def test_evidence_paths_outside_repo_are_portable_and_still_resolve(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir)
+            root = directory / "project"
+            (root / "results").mkdir(parents=True)
+            gold = directory / "external data" / "gold" / "event_volume_daily" / "event_date=2024-01-01" / "volume.jsonl"
+            gold.parent.mkdir(parents=True)
+            gold.write_text(json.dumps({"event_date": "2024-01-01", "event_type": "PushEvent", "event_count": 1}) + "\n", encoding="utf-8")
+            config_path = directory / "external config" / "local.yml"
+            config_path.parent.mkdir()
+            config_path.write_text(json.dumps({
+                "storage": {"raw_dir": str(directory / "external data" / "raw"), "buckets": {"gold": "gold"}},
+            }), encoding="utf-8")
+            with (
+                mock.patch.object(serving, "ROOT", root),
+                mock.patch.object(serving, "load_into_trino", return_value={"rows": 1, "event_count": 1, "dates": 1}),
+                mock.patch.object(serving, "bootstrap_superset", return_value={"chart_rows": 1}),
+            ):
+                serving.serve(config_path, "2024-01-01-0")
+            saved = json.loads((root / "results" / "issue_4_serving.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["config"], config_path.as_posix())
+            self.assertEqual(saved["gold_file"], gold.as_posix())
+            self.assertEqual(Path(saved["config"]).read_bytes(), config_path.read_bytes())
+            self.assertEqual(Path(saved["gold_file"]).read_bytes(), gold.read_bytes())
 
 
 if __name__ == "__main__":

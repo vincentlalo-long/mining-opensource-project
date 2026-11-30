@@ -14,7 +14,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: spark-smoke
-          image: gh-spark:3.5.5
+          image: gh-spark:3.5.5-iceberg1.10.0
           imagePullPolicy: IfNotPresent
           command: ["/bin/bash", "-c"]
           args:
