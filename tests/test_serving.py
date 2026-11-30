@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -106,6 +107,7 @@ class ServingTests(unittest.TestCase):
             config_path.parent.mkdir()
             config_path.write_text(
                 json.dumps({
+                    "spark": {"kubeconfig_path": "data/serving-kubeconfig.yml"},
                     "storage": {"raw_dir": str(root / "custom_zone" / "raw"), "buckets": {"gold": "gold_bucket"}},
                     "iceberg": {"file_format": "parquet"},
                 }),
@@ -113,9 +115,14 @@ class ServingTests(unittest.TestCase):
             )
 
             superset_payload = {"database_id": 1, "dataset_id": 1, "chart_id": 1, "chart_rows": 2}
+            def verify_kubeconfig(*args, **kwargs):
+                self.assertEqual(os.environ["KUBECONFIG"], str(root / "data/serving-kubeconfig.yml"))
+                return {"rows": 2, "event_count": 13, "dates": 1}
+
             with (
+                mock.patch.dict(os.environ, {"KUBECONFIG": "wrong-cluster.yml"}),
                 mock.patch.object(serving, "ROOT", root),
-                mock.patch.object(serving, "load_into_trino", return_value={"rows": 2, "event_count": 13, "dates": 1}) as load_mock,
+                mock.patch.object(serving, "load_into_trino", side_effect=verify_kubeconfig) as load_mock,
                 mock.patch.object(serving, "bootstrap_superset", return_value=superset_payload),
             ):
                 evidence = serving.serve(config_path, "2024-01-01-0")
@@ -147,6 +154,7 @@ class ServingTests(unittest.TestCase):
             config_path = directory / "external config" / "local.yml"
             config_path.parent.mkdir()
             config_path.write_text(json.dumps({
+                "spark": {"kubeconfig_path": "data/kubeconfig.yml"},
                 "storage": {"raw_dir": str(directory / "external data" / "raw"), "buckets": {"gold": "gold"}},
             }), encoding="utf-8")
             with (

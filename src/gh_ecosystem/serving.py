@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from gh_ecosystem.ingest import load_config, parse_hour
+from gh_ecosystem.platform import configure_kubeconfig
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMESPACE = "gh"
@@ -93,6 +94,7 @@ def bootstrap_superset():
 def serve(config_path, hour):
     config_path = Path(config_path)
     config = load_config(config_path)
+    configure_kubeconfig(config, root=ROOT)
     gold_path = gold_snapshot_path(config, hour)
     rows = load_gold(config_path, hour)
     gold_total = sum(int(row["event_count"]) for row in rows)

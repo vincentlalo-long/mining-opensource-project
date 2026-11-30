@@ -1,9 +1,12 @@
 """Runtime config is shared, explicit, and does not expose credentials in CLI arguments."""
 
 import copy
+import os
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from gh_ecosystem.ingest import load_config
 from gh_ecosystem import spark_runtime
@@ -15,6 +18,20 @@ ENV = {"AWS_ACCESS_KEY_ID": "test-key", "AWS_SECRET_ACCESS_KEY": "test-secret",
 
 
 class SparkRuntimeTests(unittest.TestCase):
+    def test_create_spark_accepts_app_name_and_keeps_bronze_default(self):
+        for app_name in (None, "gh-silver", "gh-gold"):
+            with self.subTest(app_name=app_name):
+                builder = MagicMock()
+                builder.appName.return_value = builder
+                builder.master.return_value = builder
+                builder.config.return_value = builder
+                modules = {"pyspark": SimpleNamespace(),
+                           "pyspark.sql": SimpleNamespace(SparkSession=SimpleNamespace(builder=builder))}
+                with patch.dict(sys.modules, modules), patch.dict(os.environ, ENV):
+                    kwargs = {} if app_name is None else {"app_name": app_name}
+                    self.assertEqual(spark_runtime.create_spark(LOCAL, **kwargs), builder.getOrCreate.return_value)
+                builder.appName.assert_called_once_with(app_name or "gh-bronze")
+
     def test_catalog_and_raw_reader_share_configured_credentials_and_endpoints(self):
         config = copy.deepcopy(LOCAL)
         config["storage"]["s3_endpoint"] = "http://custom-minio:9000"

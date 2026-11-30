@@ -60,15 +60,15 @@ def spark_settings(config, environ=None):
         "spark.hadoop.fs.s3a.secret.key": secret,
     }
     if config["spark"]["session_timezone"] != "UTC":
-        raise ValueError("Bronze requires spark.session_timezone=UTC")
+        raise ValueError("Spark requires spark.session_timezone=UTC")
     if config["spark"]["master"].startswith("spark://"):
         settings["spark.cores.max"] = str(config["spark"]["executor_cores"] * config["spark"]["executor_instances"])
     return settings
 
 
-def create_spark(config):
+def create_spark(config, app_name="gh-bronze"):
     from pyspark.sql import SparkSession
-    builder = SparkSession.builder.appName("gh-bronze").master(config["spark"]["master"])
+    builder = SparkSession.builder.appName(app_name).master(config["spark"]["master"])
     for name, value in spark_settings(config).items():
         builder = builder.config(name, value)
     return builder.getOrCreate()

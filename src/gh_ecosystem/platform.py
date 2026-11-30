@@ -6,7 +6,6 @@ import os
 import re
 import secrets
 import shutil
-import socket
 import subprocess
 import sys
 import time
@@ -25,7 +24,6 @@ NAMESPACE = "gh"
 SPARK_IMAGE = "gh-spark:3.5.5-iceberg1.10.0"
 SUPERSET_IMAGE = "gh-superset:4.1.2"
 DEFAULT_HOUR = "2024-01-01-0"
-REQUIRED_PORTS = (9000, 8080, 8088)
 MIN_DISK_BYTES = 10 * 1024**3
 MIN_MEMORY_BYTES = 4 * 1024**3
 
@@ -54,16 +52,6 @@ def run(command, *, check=True, capture=False, input_bytes=None, env=None):
 
 def command_exists(name):
     return shutil.which(name) is not None
-
-
-def port_is_free(port):
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            sock.bind(("127.0.0.1", port))
-        except OSError:
-            return False
-    return True
 
 
 def available_memory_bytes():
@@ -104,6 +92,15 @@ def config_parity():
     validate_contract(contract, dev, local)
 
 
+def configure_kubeconfig(config, *, root=None):
+    """Select the configured cluster for every kubectl subprocess."""
+    value = config.get("spark", {}).get("kubeconfig_path")
+    if not isinstance(value, str) or not value.strip():
+        raise CheckError("Missing spark.kubeconfig_path; update the config from the example")
+    path = Path(value)
+    os.environ["KUBECONFIG"] = str(path if path.is_absolute() else (ROOT if root is None else root) / path)
+
+
 def ensure_secret(name, values):
     if kubectl("get", "secret", name, check=False, capture=True).returncode == 0:
         return
@@ -137,7 +134,12 @@ def doctor(_config):
           else (_ for _ in ()).throw(CheckError(f"need at least {MIN_DISK_BYTES / 1024**3:.0f} GiB free")))
     check("memory", lambda: f"{available_memory_bytes() / 1024**3:.1f} GiB available" if available_memory_bytes() >= MIN_MEMORY_BYTES
           else (_ for _ in ()).throw(CheckError(f"need at least {MIN_MEMORY_BYTES / 1024**3:.0f} GiB available")))
-    check("config parity", config_parity)
+    def check_config():
+        config_parity()
+        if _config is not None:
+            configure_kubeconfig(load_config(_config))
+
+    check("config parity", check_config)
 
     failed = False
     for name, ok, detail in checks:
@@ -265,6 +267,7 @@ def node_status():
 
 def up(config, hour):
     ensure_local_config()
+    configure_kubeconfig(load_config(config))
     if not doctor(config):
         return 1
     if not cluster_exists():
@@ -366,8 +369,6 @@ def main(argv=None):
     up_parser.add_argument("--hour", default=DEFAULT_HOUR)
     subparsers.add_parser("down", help="delete the k3d cluster")
     args = parser.parse_args(argv)
-    settings = load_config(args.config)
-    os.environ["KUBECONFIG"] = str(ROOT / settings["spark"]["kubeconfig_path"])
     try:
         if args.command == "doctor":
             return 0 if doctor(args.config) else 1

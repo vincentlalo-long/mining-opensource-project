@@ -4,10 +4,14 @@ import copy
 import json
 import csv
 import io
+import os
+import stat
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from gh_ecosystem.ingest import MANIFEST_COLUMNS, load_config, write_csv
@@ -20,6 +24,106 @@ CLUSTER = load_config(ROOT / "config/contract-cluster.example.yml")
 
 
 class SubmissionTests(unittest.TestCase):
+    def test_failed_docker_job_prints_both_logs_and_does_not_accept_a_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = io.StringIO()
+            responses = [SimpleNamespace(returncode=0, stdout=""),
+                         SimpleNamespace(returncode=1, stdout="driver traceback", stderr="Spark cleanup")]
+            with patch.object(spark_submit, "ROOT", Path(directory)), \
+                 patch.object(spark_submit.shutil, "which", return_value=None), \
+                 patch.object(spark_submit, "run", side_effect=responses), redirect_stdout(output):
+                with self.assertRaisesRegex(RuntimeError, "Docker"):
+                    spark_submit.docker_submit(LOCAL, "config/local.yml", None, {}, [])
+            self.assertIn("driver traceback", output.getvalue())
+            self.assertIn("Spark cleanup", output.getvalue())
+
+    def test_only_verified_local_and_cluster_runs_publish_all_metrics(self):
+        for master in ("local[*]", "spark://master:7077"):
+            for outcome in (2, 3, RuntimeError("Trino unavailable")):
+                with self.subTest(master=master, outcome=outcome), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    config = copy.deepcopy(LOCAL)
+                    config["spark"]["master"] = master
+                    evidence = root / "evidence.json"
+                    csv_path = root / "experiments.csv"
+                    config["bronze"]["evidence_path"] = str(evidence)
+                    config["inspection"]["experiments_path"] = str(csv_path)
+                    config_path = root / "config.yml"
+                    config_path.write_text(json.dumps(config), encoding="utf-8")
+                    evidence.write_text('{"previous": true}', encoding="utf-8")
+                    write_csv(csv_path, spark_submit.EXPERIMENT_COLUMNS, [])
+                    before = (evidence.read_bytes(), csv_path.read_bytes())
+                    result = {"status": "success", "total_events": 2, "table_count": 2,
+                              "table": "gh_ecosystem.bronze.events", "run_id": "test",
+                              "recorded_at": "2024-01-01T00:00:00Z", "source_files": ["https://example.org/raw.gz"]}
+
+                    def verify(*args):
+                        self.assertEqual((evidence.read_bytes(), csv_path.read_bytes()), before)
+                        if isinstance(outcome, Exception):
+                            raise outcome
+                        return outcome
+
+                    with patch.dict(os.environ), \
+                         patch.object(spark_submit, "local_environment", return_value=({}, [])), \
+                         patch.object(spark_submit, "docker_submit", return_value=result), \
+                         patch.object(spark_submit, "cluster_submit", return_value=result), \
+                         patch.object(spark_submit, "trino_count", side_effect=verify):
+                        if outcome == 2:
+                            self.assertEqual(spark_submit.main(["--config", str(config_path)]), 0)
+                        else:
+                            with self.assertRaises((ValueError, RuntimeError)):
+                                spark_submit.main(["--config", str(config_path)])
+                    if outcome == 2:
+                        saved = load_config(evidence)
+                        self.assertEqual(saved["trino_count"], 2)
+                        self.assertEqual(saved["config"], config_path.as_posix())
+                        rows = spark_submit.read_csv(csv_path, spark_submit.EXPERIMENT_COLUMNS)
+                        self.assertEqual({r["metric"] for r in rows},
+                                         {"bronze.raw_event_count", "bronze.table_event_count", "bronze.trino_event_count"})
+                        self.assertEqual(len(rows), 3)
+                        self.assertEqual({r["run_id"] for r in rows}, {"test"})
+                        self.assertEqual({r["config"] for r in rows}, {config_path.as_posix()})
+                    else:
+                        self.assertEqual((evidence.read_bytes(), csv_path.read_bytes()), before)
+
+    def test_docker_reads_config_and_returns_logs_without_writing_host_results(self):
+        for context in ("other-cluster", "k3d-gh"):
+            with self.subTest(context=context), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                result = {"status": "success", "table_count": 2}
+                original = copy.deepcopy(LOCAL)
+                commands = []
+
+                def command(args, **kwargs):
+                    if args[:3] == ["kubectl", "config", "current-context"]:
+                        return SimpleNamespace(returncode=0, stdout=context)
+                    if args[:2] == ["docker", "run"]:
+                        commands.append(args)
+                        config_path = root / args[args.index("--config") + 1].removeprefix("/workspace/")
+                        adapted = load_config(config_path)
+                        self.assertEqual(adapted["bronze"]["evidence_path"], "/tmp/bronze/evidence.json")
+                        self.assertEqual(adapted["inspection"]["experiments_path"], "/tmp/bronze/experiments.csv")
+                        if os.name != "nt":
+                            self.assertEqual(stat.S_IMODE(config_path.parent.stat().st_mode), 0o755)
+                            self.assertEqual(stat.S_IMODE(config_path.stat().st_mode), 0o644)
+                        self.assertTrue(kwargs["capture"])
+                        return SimpleNamespace(returncode=0, stdout="noise\nBRONZE_RESULT=" + json.dumps(result), stderr="")
+                    return SimpleNamespace(returncode=0, stdout="")
+
+                with patch.object(spark_submit, "ROOT", root), \
+                     patch.object(spark_submit, "run", side_effect=command), \
+                     patch.object(spark_submit.shutil, "which", return_value="kubectl"), \
+                     patch.object(spark_submit, "kube", return_value=SimpleNamespace(stdout="10.43.0.10")):
+                    self.assertEqual(spark_submit.docker_submit(LOCAL, "config/local.yml", None, {}, []), result)
+                self.assertEqual(LOCAL, original)
+                self.assertEqual(list((root / "data/runtime").iterdir()), [])
+                self.assertFalse((root / "results").exists())
+                if context == "other-cluster":
+                    self.assertIn("--add-host=host.docker.internal:host-gateway", commands[0])
+                else:
+                    self.assertIn("container:k3d-gh-server-0", commands[0])
+                    self.assertNotIn("--add-host=host.docker.internal:host-gateway", commands[0])
+
     def test_docker_overlay_maps_host_endpoints_without_changing_input_config(self):
         original = copy.deepcopy(LOCAL)
         adapted = spark_submit.docker_config(LOCAL)
@@ -81,7 +185,7 @@ class SubmissionTests(unittest.TestCase):
             config["inspection"]["experiments_path"] = str(Path(directory) / "experiments.csv")
             path = Path(directory) / "config.yml"
             path.write_text(json.dumps(config), encoding="utf-8")
-            result = {"status": "success", "table_count": 2, "run_id": "test", "recorded_at": "2024-01-01T00:00:00Z",
+            result = {"status": "success", "total_events": 2, "table_count": 2, "run_id": "test", "recorded_at": "2024-01-01T00:00:00Z",
                       "table": "gh_ecosystem.bronze.events", "source_files": []}
             with patch("gh_ecosystem.spark_submit.local_environment", return_value=({}, [])), \
                  patch("gh_ecosystem.spark_submit.shutil.which", return_value="/stock/bin/spark-submit"), \

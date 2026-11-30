@@ -212,11 +212,17 @@ def docker_submit(config, config_path, hour, env, credential_names):
                for service in ("minio", "postgres")}
         network = ["--network", "container:" + node]
     adapted = docker_config(config, ips)
+    adapted["inspection"]["experiments_path"] = "/tmp/bronze/experiments.csv"
+    adapted["bronze"]["evidence_path"] = "/tmp/bronze/evidence.json"
+    if ips is None:
+        network += ["--add-host=host.docker.internal:host-gateway"]
     directory = ROOT / "data/runtime"
     directory.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory) as temporary:
         path = Path(temporary) / "config.json"
         path.write_text(json.dumps(adapted), encoding="utf-8")
+        Path(temporary).chmod(0o755)
+        path.chmod(0o644)
         command = ["docker", "run", "--rm", *network, "--mount", f"type=bind,src={ROOT},dst=/workspace", "-w", "/workspace"]
         for key in credential_names:
             command += ["--env", key]
@@ -224,8 +230,13 @@ def docker_submit(config, config_path, hour, env, credential_names):
                     "jobs/build_bronze.py", "--config", "/workspace/" + path.relative_to(ROOT).as_posix()]
         if hour:
             command += ["--hour", hour]
-        run(command, env=env)
-    return load_config(resolve_path(config["bronze"]["evidence_path"]))
+        completed = run(command, env=env, capture=True, check=False)
+        print(completed.stdout, end="", flush=True)
+        if completed.stderr:
+            print(completed.stderr, end="", flush=True)
+        if completed.returncode:
+            raise RuntimeError(f"Spark Docker job failed ({completed.returncode}); see driver logs above")
+        return parse_result(completed.stdout)
 
 
 def trino_count(config, table):
@@ -262,23 +273,12 @@ def main(argv=None):
         result = docker_submit(config, args.config, args.hour, env, names)
     else:
         result = cluster_submit(config, args.hour)
-        config["inspection"]["experiments_path"] = str(host_path(config["inspection"]["experiments_path"]))
-        config["bronze"]["evidence_path"] = str(host_path(config["bronze"]["evidence_path"]))
-        record_evidence(config, args.config, result)
     count = trino_count(config, result["table"])
     check_trino_count(result, count)
     result["trino_count"] = count
-    result["config"] = str(args.config)
-    resolve_path(config["bronze"]["evidence_path"]).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    csv_path = resolve_path(config["inspection"]["experiments_path"])
-    rows = read_csv(csv_path, EXPERIMENT_COLUMNS)
-    for row in rows:
-        if row["run_id"] == result["run_id"]:
-            row["config"] = str(args.config)
-    rows.append({"experiment_id": "ISSUE-13", "run_id": result["run_id"], "recorded_at": result["recorded_at"],
-                 "config": str(args.config), "source_file": ";".join(result["source_files"]),
-                 "metric": "bronze.trino_event_count", "value": count, "unit": "events"})
-    write_csv(csv_path, EXPERIMENT_COLUMNS, rows)
+    config["inspection"]["experiments_path"] = str(host_path(config["inspection"]["experiments_path"]))
+    config["bronze"]["evidence_path"] = str(host_path(config["bronze"]["evidence_path"]))
+    record_evidence(config, args.config, result)
     print(f"Verified Spark/Iceberg/Trino: {count} events; evidence={config['bronze']['evidence_path']}")
     return 0
 
