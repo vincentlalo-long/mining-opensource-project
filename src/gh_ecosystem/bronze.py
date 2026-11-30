@@ -125,15 +125,17 @@ def replace_sources(spark, incoming, source_files, table, contract, config):
 
 
 def record_evidence(config, config_path, result):
+    result["config"] = Path(config_path).as_posix()
     path = resolve_path(config["bronze"]["evidence_path"])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     csv_path = resolve_path(config["inspection"]["experiments_path"])
     rows = read_csv(csv_path, EXPERIMENT_COLUMNS)
     for metric, value in (("bronze.raw_event_count", result["total_events"]),
-                          ("bronze.table_event_count", result["table_count"])):
+                          ("bronze.table_event_count", result["table_count"]),
+                          ("bronze.trino_event_count", result["trino_count"])):
         rows.append({"experiment_id": "ISSUE-13", "run_id": result["run_id"],
-                     "recorded_at": result["recorded_at"], "config": str(config_path),
+                     "recorded_at": result["recorded_at"], "config": result["config"],
                      "source_file": ";".join(result["source_files"]), "metric": metric,
                      "value": value, "unit": "events"})
     write_csv(csv_path, EXPERIMENT_COLUMNS, rows)
@@ -173,7 +175,6 @@ def build_bronze(config_path, hour=None, *, spark=None):
                   "source_files": source_files, "total_events": raw_count, "table_count": written.count(),
                   "partitions": partitions, "partition_fields": partition_fields,
                   "data_files": [r["file_path"] for r in spark.table(table + ".files").select("file_path").collect()]}
-        record_evidence(config, config_path, result)
         print("BRONZE_RESULT=" + json.dumps(result, ensure_ascii=False), flush=True)
         return result
     finally:

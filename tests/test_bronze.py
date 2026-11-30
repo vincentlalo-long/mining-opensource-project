@@ -125,6 +125,8 @@ class BronzeSparkTests(unittest.TestCase):
     def test_schema_payload_partitioning_and_duplicate_retention(self):
         self.archive("2024-01-01-0", [event(), event()])
         result = self.build("2024-01-01-0")
+        self.assertFalse((self.path / "evidence.json").exists())
+        self.assertFalse((self.path / "experiments.csv").exists())
         table = self.spark.table("gh_ecosystem.bronze.events")
         self.assertEqual(table.count(), 2)
         self.assertEqual(result["total_events"], 2)

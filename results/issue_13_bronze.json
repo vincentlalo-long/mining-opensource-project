@@ -1,7 +1,7 @@
 {
   "status": "success",
-  "run_id": "84807af4-050d-4a03-996d-71f0570295ab",
-  "recorded_at": "2026-11-29T16:37:58.385467Z",
+  "run_id": "a04b3235-8365-475c-8566-f809fe9ff4ad",
+  "recorded_at": "2026-11-30T16:23:38.249356Z",
   "table": "gh_ecosystem.bronze.events",
   "hours_processed": [
     "2024-01-01-0"
@@ -18,8 +18,8 @@
     "created_at_day"
   ],
   "data_files": [
-    "s3://bronze/warehouse/bronze/events/data/created_at_day=2024-01-01/00000-16-d0666c7c-4a1a-4abb-8a8e-5bbcac05f66d-0-00001.parquet"
+    "s3://bronze/warehouse/bronze/events/data/created_at_day=2024-01-01/00000-16-ba100c95-f467-42fa-b5c9-a823284feaf1-0-00001.parquet"
   ],
   "trino_count": 153619,
-  "config": "config\\local.yml"
+  "config": "config/local.yml"
 }
