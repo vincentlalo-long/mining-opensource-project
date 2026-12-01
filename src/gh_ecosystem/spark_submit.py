@@ -267,7 +267,6 @@ def main(argv=None):
     parser.add_argument("--hour")
     args = parser.parse_args(argv)
     config = load_config(args.config)
-    os.environ["KUBECONFIG"] = str(host_path(config["spark"]["kubeconfig_path"]))
     if config["spark"]["master"].startswith("local"):
         env, names = local_environment(config)
         result = docker_submit(config, args.config, args.hour, env, names)

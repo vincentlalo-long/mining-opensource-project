@@ -32,7 +32,6 @@
     "executor_cores": 1,
     "executor_instances": 1,
     "job_timeout_seconds": 900,
-    "kubeconfig_path": "data/kubeconfig.yml",
     "driver_memory_overhead": "512m",
     "cache_batch_rows": 128
   },

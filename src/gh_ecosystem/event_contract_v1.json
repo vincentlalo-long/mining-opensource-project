@@ -665,10 +665,6 @@
       "type": "string",
       "purpose": "Trino HTTP endpoint for independent Bronze acceptance checks."
     },
-    "spark.kubeconfig_path": {
-      "type": "string",
-      "purpose": "Task-local kubeconfig used consistently by make up and Spark submission on Windows/Linux."
-    },
     "spark.driver_memory_overhead": {
       "type": "string",
       "purpose": "Driver container memory beyond the configured Spark heap."

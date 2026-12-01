@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from gh_ecosystem.ingest import load_config, parse_hour
-from gh_ecosystem.platform import configure_kubeconfig
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMESPACE = "gh"
@@ -94,7 +93,6 @@ def bootstrap_superset():
 def serve(config_path, hour):
     config_path = Path(config_path)
     config = load_config(config_path)
-    configure_kubeconfig(config, root=ROOT)
     gold_path = gold_snapshot_path(config, hour)
     rows = load_gold(config_path, hour)
     gold_total = sum(int(row["event_count"]) for row in rows)
@@ -108,9 +106,9 @@ def serve(config_path, hour):
         raise RuntimeError(f"Superset verification returned no rows: {superset_result}")
 
     resolved_config = config_path.resolve()
-    config_label = resolved_config.relative_to(ROOT).as_posix() if resolved_config.is_relative_to(ROOT) else config_path.as_posix()
+    config_label = str(resolved_config.relative_to(ROOT)) if resolved_config.is_relative_to(ROOT) else str(config_path)
     resolved_gold = gold_path.resolve()
-    gold_label = resolved_gold.relative_to(ROOT).as_posix() if resolved_gold.is_relative_to(ROOT) else gold_path.as_posix()
+    gold_label = str(resolved_gold.relative_to(ROOT)) if resolved_gold.is_relative_to(ROOT) else str(gold_path)
     evidence = {
         "issue": "https://github.com/vincentlalo-long/mining-opensource-project/issues/4",
         "run_id": str(uuid.uuid4()),

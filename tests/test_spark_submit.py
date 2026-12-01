@@ -58,6 +58,7 @@ class SubmissionTests(unittest.TestCase):
                               "recorded_at": "2024-01-01T00:00:00Z", "source_files": ["https://example.org/raw.gz"]}
 
                     def verify(*args):
+                        self.assertNotIn("KUBECONFIG", os.environ)
                         self.assertEqual((evidence.read_bytes(), csv_path.read_bytes()), before)
                         if isinstance(outcome, Exception):
                             raise outcome
@@ -68,6 +69,7 @@ class SubmissionTests(unittest.TestCase):
                          patch.object(spark_submit, "docker_submit", return_value=result), \
                          patch.object(spark_submit, "cluster_submit", return_value=result), \
                          patch.object(spark_submit, "trino_count", side_effect=verify):
+                        os.environ.pop("KUBECONFIG", None)
                         if outcome == 2:
                             self.assertEqual(spark_submit.main(["--config", str(config_path)]), 0)
                         else:
@@ -187,10 +189,12 @@ class SubmissionTests(unittest.TestCase):
             path.write_text(json.dumps(config), encoding="utf-8")
             result = {"status": "success", "total_events": 2, "table_count": 2, "run_id": "test", "recorded_at": "2024-01-01T00:00:00Z",
                       "table": "gh_ecosystem.bronze.events", "source_files": []}
-            with patch("gh_ecosystem.spark_submit.local_environment", return_value=({}, [])), \
+            with patch.dict(os.environ, {"KUBECONFIG": "custom-kubeconfig.yml"}), \
+                 patch("gh_ecosystem.spark_submit.local_environment", return_value=({}, [])), \
                  patch("gh_ecosystem.spark_submit.shutil.which", return_value="/stock/bin/spark-submit"), \
                  patch("gh_ecosystem.spark_submit.run", side_effect=AssertionError("unconfigured native Spark invoked")), \
                  patch("gh_ecosystem.spark_submit.docker_submit", return_value=result) as submit, \
                  patch("gh_ecosystem.spark_submit.trino_count", return_value=2):
                 self.assertEqual(spark_submit.main(["--config", str(path)]), 0)
                 submit.assert_called_once()
+                self.assertEqual(os.environ["KUBECONFIG"], "custom-kubeconfig.yml")
