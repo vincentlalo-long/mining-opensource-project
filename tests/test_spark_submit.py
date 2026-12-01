@@ -198,3 +198,64 @@ class SubmissionTests(unittest.TestCase):
                 self.assertEqual(spark_submit.main(["--config", str(path)]), 0)
                 submit.assert_called_once()
                 self.assertEqual(os.environ["KUBECONFIG"], "custom-kubeconfig.yml")
+
+    def test_silver_and_gold_jobs_submit_and_verify_trino_before_recording(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = copy.deepcopy(LOCAL)
+            silver_ev = root / "silver.json"
+            gold_ev = root / "gold.json"
+            csv_path = root / "experiments.csv"
+            config["silver"]["evidence_path"] = str(silver_ev)
+            config["gold"]["evidence_path"] = str(gold_ev)
+            config["inspection"]["experiments_path"] = str(csv_path)
+            config_path = root / "config.yml"
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+            write_csv(csv_path, spark_submit.EXPERIMENT_COLUMNS, [])
+
+            silver_result = {
+                "status": "success", "run_id": "s-run", "recorded_at": "2024-01-01T00:00:00Z",
+                "source_table": "gh_ecosystem.bronze.events",
+                "tables": {"events": "gh_ecosystem.silver.events", "push_events": "gh_ecosystem.silver.push_events"},
+                "bronze_records_read": 153619, "silver_events_written": 153619,
+                "duplicates_removed": 0, "conflicts_detected": 0, "push_events_written": 110370,
+            }
+            with patch.object(spark_submit, "local_environment", return_value=({}, [])), \
+                 patch.object(spark_submit, "docker_submit", return_value=silver_result), \
+                 patch.object(spark_submit, "trino_count", side_effect=[153619, 110370]):
+                self.assertEqual(spark_submit.main(["--job", "silver", "--config", str(config_path)]), 0)
+
+            saved_silver = load_config(silver_ev)
+            self.assertEqual(saved_silver["trino_events_count"], 153619)
+            self.assertEqual(saved_silver["trino_push_events_count"], 110370)
+            self.assertEqual(saved_silver["config"], config_path.as_posix())
+
+            gold_result = {
+                "status": "success", "run_id": "g-run", "recorded_at": "2024-01-01T00:01:00Z",
+                "source_table": "gh_ecosystem.silver.events",
+                "table": "gh_ecosystem.gold.event_volume_daily",
+                "total_metric_rows": 15, "total_event_count": 153619,
+            }
+            with patch.object(spark_submit, "local_environment", return_value=({}, [])), \
+                 patch.object(spark_submit, "docker_submit", return_value=gold_result), \
+                 patch.object(spark_submit, "trino_gold_totals", return_value=(15, 153619)):
+                self.assertEqual(spark_submit.main(["--job", "gold", "--config", str(config_path)]), 0)
+
+            saved_gold = load_config(gold_ev)
+            self.assertEqual(saved_gold["trino_row_count"], 15)
+            self.assertEqual(saved_gold["trino_event_count"], 153619)
+            self.assertEqual(saved_gold["config"], config_path.as_posix())
+
+    def test_silver_and_gold_reject_hour_flag_and_omit_manifest_in_configmap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = copy.deepcopy(CLUSTER)
+            path = Path(directory) / "config.yml"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            for job in ("silver", "gold"):
+                with self.assertRaisesRegex(ValueError, "--hour"):
+                    spark_submit.main(["--job", job, "--config", str(path), "--hour", "2024-01-01-0"])
+                cm = spark_submit.cluster_configmap(config, f"{job}-test", None, "uid-1", job=job)
+                self.assertNotIn("manifest.csv", cm["data"])
+                self.assertIn(f"build_{job}.py", cm["data"])
+                job_manifest = spark_submit.cluster_job(config, f"{job}-test", None, job=job)
+                self.assertIn(f"/runtime/build_{job}.py", job_manifest["spec"]["template"]["spec"]["containers"][0]["args"])

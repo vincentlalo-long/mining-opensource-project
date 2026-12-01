@@ -1,4 +1,4 @@
-"""Load the local gold snapshot into Trino Iceberg and bootstrap one Superset chart."""
+"""Verify the Spark-written gold Iceberg table in Trino and bootstrap one Superset chart."""
 
 import argparse
 import base64
@@ -34,42 +34,15 @@ def sql_literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def gold_snapshot_path(config, hour):
-    parsed_hour = parse_hour(hour)
-    raw_dir = Path(config["storage"]["raw_dir"])
-    raw_dir_resolved = raw_dir if raw_dir.is_absolute() else ROOT / raw_dir
-    storage_root = raw_dir_resolved.parent
-    event_date = parsed_hour.strftime("%Y-%m-%d")
-    return storage_root / config["storage"]["buckets"]["gold"] / "event_volume_daily" / f"event_date={event_date}" / "volume.jsonl"
-
-
-def load_gold(config_path, hour):
-    config = load_config(config_path)
-    path = gold_snapshot_path(config, hour)
-    if not path.exists():
-        raise FileNotFoundError(f"Gold snapshot missing: {path}")
-    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    if not rows:
-        raise ValueError(f"Gold snapshot is empty: {path}")
-    return rows
-
-
-def load_into_trino(rows, file_format="PARQUET"):
-    trino(f"CREATE SCHEMA IF NOT EXISTS {TRINO_CATALOG}.{TRINO_SCHEMA}")
-    trino(f"DROP TABLE IF EXISTS {TRINO_CATALOG}.{TRINO_SCHEMA}.{TRINO_TABLE}")
-    trino(
-        f"CREATE TABLE {TRINO_CATALOG}.{TRINO_SCHEMA}.{TRINO_TABLE} ("
-        "event_date date, event_type varchar, event_count bigint"
-        f") WITH (format = {sql_literal(file_format)}, partitioning = ARRAY['event_date'])"
-    )
-    values = ", ".join(
-        f"(DATE {sql_literal(row['event_date'])}, {sql_literal(row['event_type'])}, {int(row['event_count'])})"
-        for row in rows
-    )
-    trino(f"INSERT INTO {TRINO_CATALOG}.{TRINO_SCHEMA}.{TRINO_TABLE} VALUES {values}")
+def verify_gold_in_trino(hour=None):
+    """Query the Spark-written Iceberg gold table directly without inserting from local JSONL."""
+    where_clause = ""
+    if hour is not None:
+        event_date = parse_hour(hour).strftime("%Y-%m-%d")
+        where_clause = f" WHERE event_date = DATE {sql_literal(event_date)}"
     output = trino(
         f"SELECT count(*), coalesce(sum(event_count), 0), count(DISTINCT event_date) "
-        f"FROM {TRINO_CATALOG}.{TRINO_SCHEMA}.{TRINO_TABLE}"
+        f"FROM {TRINO_CATALOG}.{TRINO_SCHEMA}.{TRINO_TABLE}{where_clause}"
     )
     lines = [line for line in output.splitlines() if line.strip()]
     if not lines:
@@ -77,7 +50,14 @@ def load_into_trino(rows, file_format="PARQUET"):
     fields = lines[-1].split("\t")
     if len(fields) != 3:
         raise RuntimeError(f"Unexpected Trino verification output: {output!r}")
-    return {"rows": int(fields[0]), "event_count": int(fields[1]), "dates": int(fields[2])}
+    result = {"rows": int(fields[0]), "event_count": int(fields[1]), "dates": int(fields[2])}
+    if result["rows"] <= 0 or result["event_count"] <= 0:
+        raise RuntimeError(
+            f"Spark-written Iceberg table {TRINO_CATALOG}.{TRINO_SCHEMA}.{TRINO_TABLE} has no rows"
+            + (f" for {hour}" if hour else "")
+            + "; run make gold CONFIG=... first"
+        )
+    return result
 
 
 def bootstrap_superset():
@@ -90,34 +70,31 @@ def bootstrap_superset():
     raise RuntimeError(f"Superset bootstrap output missing JSON marker:\n{output[-4000:]}")
 
 
-def serve(config_path, hour):
+def serve(config_path, hour=None):
     config_path = Path(config_path)
-    config = load_config(config_path)
-    gold_path = gold_snapshot_path(config, hour)
-    rows = load_gold(config_path, hour)
-    gold_total = sum(int(row["event_count"]) for row in rows)
-    file_format = str(config.get("iceberg", {}).get("file_format", "parquet")).upper()
-    trino_result = load_into_trino(rows, file_format=file_format)
-    if trino_result["rows"] != len(rows) or trino_result["event_count"] != gold_total:
-        raise RuntimeError(f"Trino verification mismatch: local={len(rows)}/{gold_total}, trino={trino_result}")
+    load_config(config_path)
+    trino_result = verify_gold_in_trino(hour=hour)
 
     superset_result = bootstrap_superset()
     if superset_result.get("chart_rows", 0) <= 0:
         raise RuntimeError(f"Superset verification returned no rows: {superset_result}")
 
     resolved_config = config_path.resolve()
-    config_label = str(resolved_config.relative_to(ROOT)) if resolved_config.is_relative_to(ROOT) else str(config_path)
-    resolved_gold = gold_path.resolve()
-    gold_label = str(resolved_gold.relative_to(ROOT)) if resolved_gold.is_relative_to(ROOT) else str(gold_path)
+    config_label = (
+        resolved_config.relative_to(ROOT).as_posix()
+        if resolved_config.is_relative_to(ROOT)
+        else config_path.as_posix()
+    )
+    table_fqn = f"{TRINO_CATALOG}.{TRINO_SCHEMA}.{TRINO_TABLE}"
     evidence = {
-        "issue": "https://github.com/vincentlalo-long/mining-opensource-project/issues/4",
+        "issue": "https://github.com/vincentlalo-long/mining-opensource-project/issues/14",
         "run_id": str(uuid.uuid4()),
         "recorded_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "config": config_label,
         "source_hour": hour,
-        "gold_file": gold_label,
-        "gold_rows": len(rows),
-        "gold_event_count": gold_total,
+        "source_table": table_fqn,
+        "gold_rows": trino_result["rows"],
+        "gold_event_count": trino_result["event_count"],
         "trino": {
             "catalog": TRINO_CATALOG,
             "schema": TRINO_SCHEMA,
@@ -129,8 +106,8 @@ def serve(config_path, hour):
     }
     path = ROOT / "results/issue_4_serving.json"
     path.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
-    print(f"Serving evidence: {path.relative_to(ROOT)}")
-    print(f"Trino: {trino_result['rows']} rows / {trino_result['event_count']} events")
+    print(f"Serving evidence: {path.relative_to(ROOT).as_posix()}")
+    print(f"Trino: {trino_result['rows']} rows / {trino_result['event_count']} events from {table_fqn}")
     print(f"Superset chart: {superset_result.get('chart_url')}")
     return evidence
 

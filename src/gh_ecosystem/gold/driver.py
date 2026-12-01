@@ -1,92 +1,157 @@
-"""Gold metrics processing driver: computes and materializes daily event volume."""
+"""Spark/Iceberg gold driver: computes and materializes daily event volume."""
 
 import argparse
 import json
-import shutil
-from collections import defaultdict
+import uuid
 from pathlib import Path
 
-from gh_ecosystem.gold.activity import compute_event_volume_daily
-from gh_ecosystem.ingest import load_config
+from gh_ecosystem.bronze import resolve_path
+from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, load_config, read_csv, utc_now, write_csv
+from gh_ecosystem.spark_runtime import create_spark, distribute_package, sql_identifier
+
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def build_gold(config_path):
-    """Build gold.event_volume_daily from all silver.events with idempotent date replacement."""
+def _ensure_gold_table(spark, catalog_name):
+    catalog = sql_identifier(catalog_name)
+    namespace = f"{catalog}.{sql_identifier('gold')}"
+    spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {namespace}")
+
+    table = f"{namespace}.{sql_identifier('event_volume_daily')}"
+    spark.sql(
+        f"CREATE TABLE IF NOT EXISTS {table} ("
+        "event_date date NOT NULL, "
+        "event_type string NOT NULL, "
+        "event_count bigint NOT NULL"
+        ") USING iceberg "
+        "PARTITIONED BY (event_date) "
+        "TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet')"
+    )
+    return table
+
+
+def record_gold_evidence(config, config_path, result):
+    result["config"] = Path(config_path).as_posix()
+    path = resolve_path(config["gold"]["evidence_path"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    csv_path = resolve_path(config["inspection"]["experiments_path"])
+    rows = read_csv(csv_path, EXPERIMENT_COLUMNS)
+    source = result["source_table"]
+    metrics = [
+        ("gold.metric_row_count", result["total_metric_rows"], "rows"),
+        ("gold.event_count", result["total_event_count"], "events"),
+    ]
+    if "trino_row_count" in result:
+        metrics.append(("gold.trino_row_count", result["trino_row_count"], "rows"))
+    if "trino_event_count" in result:
+        metrics.append(("gold.trino_event_count", result["trino_event_count"], "events"))
+    for metric, value, unit in metrics:
+        rows.append({
+            "experiment_id": "ISSUE-14",
+            "run_id": result["run_id"],
+            "recorded_at": result["recorded_at"],
+            "config": result["config"],
+            "source_file": source,
+            "metric": metric,
+            "value": value,
+            "unit": unit,
+        })
+    write_csv(csv_path, EXPERIMENT_COLUMNS, rows)
+
+
+def build_gold(config_path, *, spark=None):
+    """Build gold.event_volume_daily in Iceberg from silver.events with idempotent replacement."""
+    from pyspark import StorageLevel
+    from pyspark.sql import functions as F
+
     config = load_config(config_path)
-    raw_dir = Path(config["storage"]["raw_dir"])
-    raw_dir_resolved = raw_dir if raw_dir.is_absolute() else ROOT / raw_dir
-    storage_root = raw_dir_resolved.parent
+    catalog_name = config["iceberg"]["catalog_name"]
+    silver_table = ".".join(sql_identifier(part) for part in (catalog_name, "silver", "events"))
 
-    silver_events_dir = storage_root / config["storage"]["buckets"]["silver"] / "events"
-    if not silver_events_dir.exists():
-        raise FileNotFoundError(f"Silver events directory missing: {silver_events_dir}")
+    owns_session = spark is None
+    spark = create_spark(config, app_name="gh-gold") if owns_session else spark
+    aggregated = None
+    package_resource = None
 
-    gold_base = storage_root / config["storage"]["buckets"]["gold"]
-    gold_metric_dir = gold_base / "event_volume_daily"
-    gold_metric_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        package_resource = distribute_package(spark)
+        silver_df = spark.table(silver_table)
+        silver_count = silver_df.count()
+        if not silver_count:
+            raise ValueError(f"No silver events found in {silver_table.replace('`', '')}")
 
-    files_to_read = sorted(silver_events_dir.glob("event_date=*/events.jsonl"))
+        invalid_count = silver_df.where(
+            F.col("created_at").isNull()
+            | F.col("event_type").isNull()
+            | (F.length(F.trim("event_type")) == 0)
+        ).count()
+        if invalid_count:
+            raise ValueError(f"Found {invalid_count} silver events with missing created_at or event_type")
 
-    silver_records = []
-    for jsonl_file in files_to_read:
-        with jsonl_file.open("r", encoding="utf-8") as stream:
-            for line in stream:
-                line = line.strip()
-                if line:
-                    try:
-                        silver_records.append(json.loads(line))
-                    except json.JSONDecodeError as error:
-                        raise ValueError(f"Malformed record in silver file {jsonl_file}: {error}") from error
+        aggregated = (
+            silver_df.select(
+                F.to_date("created_at").alias("event_date"),
+                F.col("event_type"),
+            )
+            .groupBy("event_date", "event_type")
+            .agg(F.count(F.lit(1)).cast("bigint").alias("event_count"))
+            .orderBy("event_date", "event_type")
+            .persist(StorageLevel.DISK_ONLY)
+        )
 
-    if not silver_records:
-        raise ValueError(f"No silver events found in {silver_events_dir}")
+        # Materialize before overwriting the Iceberg snapshot
+        expected_rows = aggregated.count()
+        expected_events = int(aggregated.agg(F.coalesce(F.sum("event_count"), F.lit(0))).first()[0])
+        if expected_events != silver_count:
+            raise ValueError(f"Silver/Gold event count mismatch: silver={silver_count}, gold={expected_events}")
 
-    daily_metrics = compute_event_volume_daily(silver_records)
+        gold_table = _ensure_gold_table(spark, catalog_name)
+        aggregated.writeTo(gold_table).overwrite(F.lit(True))
 
-    by_date = defaultdict(list)
-    for row in daily_metrics:
-        by_date[row["event_date"]].append(row)
+        spark.catalog.refreshTable(gold_table)
+        written = spark.table(gold_table)
+        written_rows = written.count()
+        written_events = int(written.agg(F.coalesce(F.sum("event_count"), F.lit(0))).first()[0])
+        if written_rows != expected_rows or written_events != expected_events:
+            raise ValueError("Gold Iceberg count mismatch after commit")
 
-    total_partitions = 0
-    total_metric_rows = 0
+        partitions = {
+            str(r["event_date"]): r["count"]
+            for r in written.groupBy("event_date").count().collect()
+        }
+        partition_fields = spark.table(gold_table + ".partitions").schema["partition"].dataType.fieldNames()
+        data_files = [r["file_path"] for r in spark.table(gold_table + ".files").select("file_path").collect()]
 
-    # Idempotent replacement: rebuild every date partition and remove stale ones
-    affected = {f"event_date={event_date}" for event_date in by_date}
-    for path in gold_metric_dir.glob("event_date=*"):
-        if path.is_dir() and path.name not in affected:
-            shutil.rmtree(path)
-
-    for event_date, rows in by_date.items():
-        part_dir = gold_metric_dir / f"event_date={event_date}"
-        if part_dir.exists():
-            shutil.rmtree(part_dir)
-        part_dir.mkdir(parents=True, exist_ok=True)
-
-        jsonl_out = part_dir / "volume.jsonl"
-        with jsonl_out.open("w", encoding="utf-8") as stream:
-            for row in rows:
-                stream.write(json.dumps(row, ensure_ascii=False) + "\n")
-
-        total_partitions += 1
-        total_metric_rows += len(rows)
-
-    result = {
-        "status": "success",
-        "zone": "gold",
-        "metric": "event_volume_daily",
-        "total_metric_rows": total_metric_rows,
-        "partitions": sorted(by_date.keys()),
-        "output_dir": str(gold_metric_dir.relative_to(ROOT)) if gold_metric_dir.is_relative_to(ROOT) else str(gold_metric_dir),
-    }
-    print(f"Gold complete: {total_metric_rows} metric rows into {total_partitions} partitions at {result['output_dir']}")
-    return result
+        result = {
+            "status": "success",
+            "run_id": str(uuid.uuid4()),
+            "recorded_at": utc_now(),
+            "zone": "gold",
+            "metric": "event_volume_daily",
+            "source_table": silver_table.replace("`", ""),
+            "table": gold_table.replace("`", ""),
+            "total_metric_rows": written_rows,
+            "total_event_count": written_events,
+            "partitions": partitions,
+            "partition_fields": partition_fields,
+            "data_files": data_files,
+        }
+        print("GOLD_RESULT=" + json.dumps(result, ensure_ascii=False), flush=True)
+        return result
+    finally:
+        if aggregated is not None:
+            aggregated.unpersist()
+        if owns_session:
+            spark.stop()
+        if package_resource is not None:
+            package_resource.cleanup()
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default=str(ROOT / "config/dev.yml"), type=Path)
+    parser.add_argument("--config", required=True, type=Path)
     args = parser.parse_args(argv)
     build_gold(args.config)
     return 0

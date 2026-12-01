@@ -1,0 +1,32 @@
+{
+  "status": "success",
+  "run_id": "5a1380a2-2110-4497-9869-6322d761f12f",
+  "recorded_at": "2026-12-01T15:58:52.416715Z",
+  "zone": "silver",
+  "source_table": "gh_ecosystem.bronze.events",
+  "tables": {
+    "events": "gh_ecosystem.silver.events",
+    "push_events": "gh_ecosystem.silver.push_events",
+    "conflicts": "gh_ecosystem.silver.conflicts"
+  },
+  "bronze_records_read": 153619,
+  "silver_events_written": 153619,
+  "duplicates_removed": 0,
+  "conflicts_detected": 0,
+  "push_events_written": 110370,
+  "partitions": {
+    "2024-01-01": 153619
+  },
+  "push_partitions": {
+    "2024-01-01": 110370
+  },
+  "partition_fields": [
+    "created_at_day"
+  ],
+  "data_files": [
+    "s3://bronze/warehouse/silver/events/data/created_at_day=2024-01-01/00000-32-b5127c60-0322-414e-bb3e-c59b1a114463-0-00001.parquet"
+  ],
+  "trino_events_count": 153619,
+  "trino_push_events_count": 110370,
+  "config": "config/local.yml"
+}

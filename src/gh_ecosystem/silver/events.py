@@ -1,11 +1,23 @@
 """Event-specific field extraction for the silver layer."""
 
 import json
+from datetime import datetime, timezone
+
+from gh_ecosystem.contracts import utc_timestamp
+
+
+def normalize_timestamp(value):
+    """Preserve datetime objects for Spark and ISO strings for pure-Python callers."""
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+    return utc_timestamp(value)
 
 
 def extract_push_event(record):
-    """Extract strongly-typed PushEvent fields from a bronze event record.
-    
+    """Extract strongly-typed PushEvent fields from a bronze/silver event record.
+
     Returns a dict conforming to silver.push_events schema.
     Validates field types rather than silently coercing or defaulting.
     """
@@ -19,6 +31,9 @@ def extract_push_event(record):
         payload = raw_payload
     else:
         raise ValueError(f"PushEvent payload must be a JSON object or string, got {type(raw_payload).__name__}")
+
+    if not isinstance(payload, dict):
+        raise ValueError(f"PushEvent payload JSON must be an object, got {type(payload).__name__}")
 
     commits = payload.get("commits")
     if commits is not None and not isinstance(commits, list):
@@ -43,7 +58,7 @@ def extract_push_event(record):
         "actor_id": int(record["actor_id"]),
         "repo_id": int(record["repo_id"]),
         "org_id": int(record["org_id"]) if record.get("org_id") is not None else None,
-        "created_at": record["created_at"],
+        "created_at": normalize_timestamp(record["created_at"]),
         "push_id": push_id,
         "size": size,
         "distinct_size": distinct_size,
