@@ -21,7 +21,7 @@ from gh_ecosystem.ingest import load_config
 ROOT = Path(__file__).resolve().parents[2]
 CLUSTER = "gh"
 NAMESPACE = "gh"
-SPARK_IMAGE = "gh-spark:3.5.5"
+SPARK_IMAGE = "gh-spark:3.5.5-iceberg1.10.0"
 SUPERSET_IMAGE = "gh-superset:4.1.2"
 DEFAULT_HOUR = "2024-01-01-0"
 REQUIRED_PORTS = (9000, 8080, 8088)

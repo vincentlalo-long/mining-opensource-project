@@ -632,6 +632,46 @@
     "capacity.evidence_path": {
       "type": "string",
       "purpose": "Source-capacity evidence output path."
+    },
+    "spark.driver_memory": {
+      "type": "string",
+      "purpose": "Spark driver heap size."
+    },
+    "storage.spark_raw_dir": {
+      "type": "string",
+      "purpose": "Spark-readable raw archive directory, local or S3A; ingestion cache remains storage.raw_dir."
+    },
+    "bronze.evidence_path": {
+      "type": "string",
+      "purpose": "Bronze Iceberg correctness evidence, without credentials."
+    },
+    "spark.executor_cores": {
+      "type": "integer",
+      "purpose": "Cores per executor."
+    },
+    "spark.executor_memory": {
+      "type": "string",
+      "purpose": "Spark executor heap size."
+    },
+    "spark.executor_instances": {
+      "type": "integer",
+      "purpose": "Executor instance count."
+    },
+    "spark.job_timeout_seconds": {
+      "type": "integer",
+      "purpose": "Maximum time to wait for a submitted Bronze job."
+    },
+    "bronze.trino_url": {
+      "type": "string",
+      "purpose": "Trino HTTP endpoint for independent Bronze acceptance checks."
+    },
+    "spark.driver_memory_overhead": {
+      "type": "string",
+      "purpose": "Driver container memory beyond the configured Spark heap."
+    },
+    "spark.cache_batch_rows": {
+      "type": "integer",
+      "purpose": "Bound cached columnar batches when variable-sized payload strings are large."
     }
   },
   "config_invariants": {

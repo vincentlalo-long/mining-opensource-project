@@ -1,153 +1,166 @@
-"""Unit tests for bronze layer processing."""
+"""Bronze contracts and optional real Spark/Iceberg regression tests."""
 
+import copy
 import gzip
 import json
+import os
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
-from gh_ecosystem.bronze import build_bronze, extract_event_date
+from gh_ecosystem import bronze
+from gh_ecosystem.ingest import MANIFEST_COLUMNS, load_config, write_csv
 
 
-class BronzeTests(unittest.TestCase):
-    def test_extract_event_date_from_utc_timestamp(self):
-        self.assertEqual(extract_event_date("2024-01-01T00:30:00Z"), "2024-01-01")
-        self.assertEqual(extract_event_date("2024-01-01T23:59:59+00:00"), "2024-01-01")
+ROOT = Path(__file__).resolve().parents[1]
+CONTRACT = load_config(ROOT / "src/gh_ecosystem/event_contract_v1.json")
+LOCAL = load_config(ROOT / "config/contract-local.example.yml")
+STAMP = "2024-01-02T00:00:00Z"
 
-    def test_build_bronze_preserves_payload_and_projects_common_fields(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = Path(temp_dir)
-            raw_dir = temp_path / "data" / "raw"
-            raw_dir.mkdir(parents=True, exist_ok=True)
 
-            contract_path = temp_path / "contract.json"
-            contract_data = {
-                "bronze": {
-                    "columns": {
-                        "event_id": {"source": "id", "type": "string", "nullable": False},
-                        "event_type": {"source": "type", "type": "string", "nullable": False},
-                        "actor_id": {"source": "actor.id", "type": "long", "nullable": False},
-                        "repo_id": {"source": "repo.id", "type": "long", "nullable": False},
-                        "org_id": {"source": "org.id", "type": "long", "nullable": True},
-                        "created_at": {"source": "created_at", "type": "timestamp", "nullable": False},
-                        "payload": {"source": "payload", "type": "string", "nullable": False, "encoding": "json_object_string"},
-                        "ingested_at": {"source": "$ingested_at", "type": "timestamp", "nullable": False},
-                        "source_file": {"source": "$source_file", "type": "string", "nullable": False},
-                    }
-                }
-            }
-            contract_path.write_text(json.dumps(contract_data), encoding="utf-8")
+def event(event_id="one", created_at="2024-01-01T00:10:00Z"):
+    return {"id": event_id, "type": "FutureEvent", "actor": {"id": 1},
+            "repo": {"id": 2}, "created_at": created_at,
+            "payload": {"text": "Tiếng Việt", "nested": [None, False, {"n": 42}]}}
 
-            manifest_path = temp_path / "manifest.csv"
-            manifest_path.write_text("hour,source_url,local_path,sha256,compressed_bytes,downloaded_at,status,ingested_at,error\n", encoding="utf-8")
 
-            config_path = temp_path / "config.json"
-            config_data = {
-                "storage": {
-                    "raw_dir": str(raw_dir),
-                    "buckets": {
-                        "bronze": "bronze",
-                    },
-                },
-                "inspection": {
-                    "contract_path": str(contract_path),
-                    "manifest_path": str(manifest_path),
-                },
-            }
-            config_path.write_text(json.dumps(config_data), encoding="utf-8")
+class BronzeUnitTests(unittest.TestCase):
+    def test_extract_event_date_normalizes_timezone(self):
+        self.assertEqual(bronze.extract_event_date("2024-01-02T01:00:00+07:00"), "2024-01-01")
 
-            # Create sample raw gzip
-            sample_file = raw_dir / "2024-01-01-0.json.gz"
-            payload_1 = {"push_id": 999, "size": 1, "commits": [{"sha": "abc"}]}
-            events = [
-                {
-                    "id": "1001",
-                    "type": "PushEvent",
-                    "actor": {"id": 10},
-                    "repo": {"id": 20},
-                    "org": {"id": 30},
-                    "created_at": "2024-01-01T00:15:00Z",
-                    "payload": payload_1,
-                },
-                {
-                    "id": "1002",
-                    "type": "WatchEvent",
-                    "actor": {"id": 11},
-                    "repo": {"id": 21},
-                    "org": None,
-                    "created_at": "2024-01-01T00:20:00Z",
-                    "payload": {"action": "started"},
-                },
-            ]
-            with gzip.open(sample_file, "wb") as gz:
-                for ev in events:
-                    gz.write((json.dumps(ev) + "\n").encode("utf-8"))
+    def test_projection_preserves_payload_and_timestamp_types(self):
+        record = bronze.project_line(json.dumps(event()), "raw/hour.json.gz", STAMP, CONTRACT)
+        self.assertEqual(record["created_at"], datetime(2024, 1, 1, 0, 10, tzinfo=timezone.utc))
+        self.assertEqual(record["ingested_at"], datetime(2024, 1, 2, tzinfo=timezone.utc))
+        self.assertEqual(json.loads(record["payload"]), event()["payload"])
+        self.assertIsNone(record["org_id"])
+        self.assertEqual(record["source_file"], "raw/hour.json.gz")
 
-            result = build_bronze(config_path, hour="2024-01-01-0")
-            self.assertEqual(result["total_events"], 2)
-            self.assertIn("2024-01-01", result["partitions"])
-            self.assertEqual(result["partitions"]["2024-01-01"], 2)
+    def test_projection_rejects_invalid_records_with_source_context(self):
+        invalid = ["[]", "null", "not json"]
+        for key, value in (("id", 123), ("actor", {"id": True}), ("payload", []),
+                           ("payload", {"bad": float("nan")}), ("created_at", "2024-01-01T00:00:00")):
+            raw = event()
+            raw[key] = value
+            invalid.append(json.dumps(raw))
+        for line in invalid:
+            with self.subTest(line=line), self.assertRaisesRegex(ValueError, "raw/hour.json.gz"):
+                bronze.project_line(line, "raw/hour.json.gz", STAMP, CONTRACT)
 
-            # Verification: Read output file and assert payload was preserved as valid JSON string
-            output_file = temp_path / "data" / "bronze" / "events" / "event_date=2024-01-01" / "events_2024-01-01-0.jsonl"
-            self.assertTrue(output_file.exists())
-            records = [json.loads(line) for line in output_file.read_text(encoding="utf-8").splitlines() if line]
-            self.assertEqual(len(records), 2)
+    def test_sources_require_successful_manifest_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = copy.deepcopy(LOCAL)
+            config["storage"]["spark_raw_dir"] = directory
+            config["inspection"]["manifest_path"] = str(Path(directory) / "manifest.csv")
+            write_csv(config["inspection"]["manifest_path"], MANIFEST_COLUMNS,
+                      [{"hour": "2024-01-01-0", "status": "failed", "error": "network"}])
+            with self.assertRaisesRegex(ValueError, "2024-01-01-0.*make ingest"):
+                bronze.select_sources(config, "2024-01-01-0")
 
-            rec_1 = records[0]
-            self.assertEqual(rec_1["event_id"], "1001")
-            self.assertIsInstance(rec_1["payload"], str)
-            self.assertEqual(json.loads(rec_1["payload"]), payload_1)
-            self.assertEqual(rec_1["source_file"], f"{raw_dir}/2024-01-01-0.json.gz".replace("\\", "/"))
+    def test_sources_are_sorted_and_keep_manifest_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = copy.deepcopy(LOCAL)
+            config["storage"]["spark_raw_dir"] = "s3a://custom_raw/archives"
+            config["inspection"]["manifest_path"] = str(Path(directory) / "manifest.csv")
+            rows = [{"hour": f"2024-01-01-{h}", "status": "ok", "ingested_at": STAMP}
+                    for h in (10, 2)]
+            write_csv(config["inspection"]["manifest_path"], MANIFEST_COLUMNS, rows)
+            sources = bronze.select_sources(config)
+            self.assertEqual([s["hour"] for s in sources], ["2024-01-01-2", "2024-01-01-10"])
+            self.assertEqual(sources[0]["path"], "s3a://custom_raw/archives/2024-01-01-2.json.gz")
+            self.assertEqual(sources[0]["ingested_at"], STAMP)
 
-    def test_invalid_raw_policy_fails_on_malformed_event(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = Path(temp_dir)
-            raw_dir = temp_path / "data" / "raw"
-            raw_dir.mkdir(parents=True, exist_ok=True)
 
-            contract_path = temp_path / "contract.json"
-            contract_data = {
-                "bronze": {
-                    "columns": {
-                        "event_id": {"source": "id", "type": "string", "nullable": False},
-                        "event_type": {"source": "type", "type": "string", "nullable": False},
-                        "actor_id": {"source": "actor.id", "type": "long", "nullable": False},
-                        "repo_id": {"source": "repo.id", "type": "long", "nullable": False},
-                        "org_id": {"source": "org.id", "type": "long", "nullable": True},
-                        "created_at": {"source": "created_at", "type": "timestamp", "nullable": False},
-                        "payload": {"source": "payload", "type": "string", "nullable": False, "encoding": "json_object_string"},
-                        "ingested_at": {"source": "$ingested_at", "type": "timestamp", "nullable": False},
-                        "source_file": {"source": "$source_file", "type": "string", "nullable": False},
-                    }
-                }
-            }
-            contract_path.write_text(json.dumps(contract_data), encoding="utf-8")
+@unittest.skipUnless(os.environ.get("BRONZE_SPARK_TEST") == "1", "use make test-bronze-spark")
+class BronzeSparkTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from pyspark.sql import SparkSession
+        cls.temporary = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.temporary.name)
+        cls.spark = (SparkSession.builder.master("local[2]").appName("bronze-regression")
+                     .config("spark.sql.session.timeZone", "UTC")
+                     .config("spark.sql.shuffle.partitions", "2")
+                     .config("spark.sql.catalog.gh_ecosystem", "org.apache.iceberg.spark.SparkCatalog")
+                     .config("spark.sql.catalog.gh_ecosystem.type", "hadoop")
+                     .config("spark.sql.catalog.gh_ecosystem.warehouse", str(cls.root / "warehouse"))
+                     .getOrCreate())
+        cls.spark.sparkContext.setLogLevel("ERROR")
 
-            manifest_path = temp_path / "manifest.csv"
-            manifest_path.write_text("hour,source_url,local_path,sha256,compressed_bytes,downloaded_at,status,ingested_at,error\n", encoding="utf-8")
+    @classmethod
+    def tearDownClass(cls):
+        cls.spark.stop()
+        cls.temporary.cleanup()
 
-            config_path = temp_path / "config.json"
-            config_data = {
-                "storage": {
-                    "raw_dir": str(raw_dir),
-                    "buckets": {"bronze": "bronze"},
-                },
-                "inspection": {
-                    "contract_path": str(contract_path),
-                    "manifest_path": str(manifest_path),
-                },
-            }
-            config_path.write_text(json.dumps(config_data), encoding="utf-8")
+    def setUp(self):
+        self.spark.sql("DROP TABLE IF EXISTS gh_ecosystem.bronze.events PURGE")
+        self.directory = tempfile.TemporaryDirectory(dir=self.root)
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name)
+        self.config = copy.deepcopy(LOCAL)
+        self.config["storage"]["raw_dir"] = str(self.path / "raw")
+        self.config["storage"]["spark_raw_dir"] = str(self.path / "raw")
+        self.config["inspection"]["manifest_path"] = str(self.path / "manifest.csv")
+        self.config["inspection"]["contract_path"] = str(ROOT / "src/gh_ecosystem/event_contract_v1.json")
+        self.config["inspection"]["experiments_path"] = str(self.path / "experiments.csv")
+        self.config["bronze"] = {"evidence_path": str(self.path / "evidence.json")}
+        self.config["iceberg"]["warehouse"] = str(self.root / "warehouse")
+        self.config_path = self.path / "config.yml"
+        self.config_path.write_text(json.dumps(self.config), encoding="utf-8")
+        self.manifest = {}
 
-            # Corrupt archive with malformed JSON line
-            sample_file = raw_dir / "2024-01-01-0.json.gz"
-            with gzip.open(sample_file, "wb") as gz:
-                gz.write(b"not a valid json\n")
+    def archive(self, hour, records):
+        raw = self.path / "raw"
+        raw.mkdir(exist_ok=True)
+        with gzip.open(raw / f"{hour}.json.gz", "wt", encoding="utf-8") as stream:
+            for record in records:
+                stream.write(json.dumps(record) + "\n")
+        self.manifest[hour] = {"hour": hour, "status": "ok", "ingested_at": STAMP}
+        write_csv(self.config["inspection"]["manifest_path"], MANIFEST_COLUMNS, self.manifest.values())
 
-            with self.assertRaises(ValueError) as ctx:
-                build_bronze(config_path, hour="2024-01-01-0")
-            self.assertIn("Contract violation at line 1", str(ctx.exception))
+    def build(self, hour):
+        return bronze.build_bronze(self.config_path, hour, spark=self.spark)
+
+    def test_schema_payload_partitioning_and_duplicate_retention(self):
+        self.archive("2024-01-01-0", [event(), event()])
+        result = self.build("2024-01-01-0")
+        self.assertFalse((self.path / "evidence.json").exists())
+        self.assertFalse((self.path / "experiments.csv").exists())
+        table = self.spark.table("gh_ecosystem.bronze.events")
+        self.assertEqual(table.count(), 2)
+        self.assertEqual(result["total_events"], 2)
+        self.assertEqual(table.schema["payload"].dataType.simpleString(), "string")
+        self.assertEqual(table.schema["actor_id"].dataType.simpleString(), "bigint")
+        self.assertEqual(table.schema["created_at"].dataType.simpleString(), "timestamp")
+        self.assertEqual(json.loads(table.first()["payload"]), event()["payload"])
+        self.assertEqual(result["partitions"], {"2024-01-01": 2})
+        self.assertEqual(len(result["partition_fields"]), 1)
+        self.assertEqual(self.build("2024-01-01-0")["table_count"], 2)
+        self.assertFalse(list(self.path.rglob("*.jsonl")))
+
+    def test_hour_rerun_preserves_other_hours_and_removes_stale_partitions(self):
+        self.archive("2024-01-01-0", [event("a")])
+        self.build("2024-01-01-0")
+        self.archive("2024-01-01-1", [event("b", "2024-01-01T01:00:00Z")])
+        self.build("2024-01-01-1")
+        self.archive("2024-01-01-0", [event("corrected", "2024-01-02T00:00:00Z")])
+        self.build("2024-01-01-0")
+        self.assertEqual({r.event_id for r in self.spark.table("gh_ecosystem.bronze.events").collect()},
+                         {"b", "corrected"})
+        self.archive("2024-01-01-0", [])
+        result = self.build("2024-01-01-0")
+        self.assertEqual(result["partitions"], {"2024-01-01": 1})
+        self.assertEqual(result["table_count"], 1)
+        self.assertEqual(self.spark.table("gh_ecosystem.bronze.events.partitions").count(), 1)
+
+    def test_invalid_input_does_not_change_the_existing_snapshot(self):
+        self.archive("2024-01-01-0", [event("valid")])
+        self.build("2024-01-01-0")
+        self.archive("2024-01-01-0", [event("bad", "no timestamp")])
+        with self.assertRaises(Exception):
+            self.build("2024-01-01-0")
+        self.assertEqual(self.spark.table("gh_ecosystem.bronze.events").first().event_id, "valid")
 
 
 if __name__ == "__main__":
