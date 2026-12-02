@@ -1,0 +1,100 @@
+{
+  "status": "success",
+  "run_id": "50b85f78-16f6-4785-a173-decb7e7e88f9",
+  "recorded_at": "2026-12-02T17:31:02.042244Z",
+  "zone": "silver",
+  "source_table": "gh_ecosystem.bronze.events",
+  "tables": {
+    "events": "gh_ecosystem.silver.events",
+    "conflicts": "gh_ecosystem.silver.conflicts",
+    "create_events": "gh_ecosystem.silver.create_events",
+    "delete_events": "gh_ecosystem.silver.delete_events",
+    "fork_events": "gh_ecosystem.silver.fork_events",
+    "issue_comment_events": "gh_ecosystem.silver.issue_comment_events",
+    "issues_events": "gh_ecosystem.silver.issues_events",
+    "pull_request_events": "gh_ecosystem.silver.pull_request_events",
+    "pull_request_review_comment_events": "gh_ecosystem.silver.pull_request_review_comment_events",
+    "pull_request_review_events": "gh_ecosystem.silver.pull_request_review_events",
+    "push_events": "gh_ecosystem.silver.push_events",
+    "release_events": "gh_ecosystem.silver.release_events",
+    "watch_events": "gh_ecosystem.silver.watch_events"
+  },
+  "typed_events": {
+    "CreateEvent": {
+      "table": "gh_ecosystem.silver.create_events",
+      "source_count": 12107,
+      "table_count": 12107
+    },
+    "DeleteEvent": {
+      "table": "gh_ecosystem.silver.delete_events",
+      "source_count": 3408,
+      "table_count": 3408
+    },
+    "ForkEvent": {
+      "table": "gh_ecosystem.silver.fork_events",
+      "source_count": 635,
+      "table_count": 635
+    },
+    "IssueCommentEvent": {
+      "table": "gh_ecosystem.silver.issue_comment_events",
+      "source_count": 7161,
+      "table_count": 7161
+    },
+    "IssuesEvent": {
+      "table": "gh_ecosystem.silver.issues_events",
+      "source_count": 3964,
+      "table_count": 3964
+    },
+    "PullRequestEvent": {
+      "table": "gh_ecosystem.silver.pull_request_events",
+      "source_count": 9613,
+      "table_count": 9613
+    },
+    "PullRequestReviewCommentEvent": {
+      "table": "gh_ecosystem.silver.pull_request_review_comment_events",
+      "source_count": 276,
+      "table_count": 276
+    },
+    "PullRequestReviewEvent": {
+      "table": "gh_ecosystem.silver.pull_request_review_events",
+      "source_count": 1108,
+      "table_count": 1108
+    },
+    "PushEvent": {
+      "table": "gh_ecosystem.silver.push_events",
+      "source_count": 110370,
+      "table_count": 110370
+    },
+    "ReleaseEvent": {
+      "table": "gh_ecosystem.silver.release_events",
+      "source_count": 858,
+      "table_count": 858
+    },
+    "WatchEvent": {
+      "table": "gh_ecosystem.silver.watch_events",
+      "source_count": 3400,
+      "table_count": 3400
+    }
+  },
+  "bronze_records_read": 153619,
+  "silver_events_written": 153619,
+  "duplicates_removed": 0,
+  "conflicts_detected": 0,
+  "push_events_written": 110370,
+  "partitions": {
+    "2024-01-01": 153619
+  },
+  "push_partitions": {
+    "2024-01-01": 110370
+  },
+  "partition_fields": [
+    "created_at_day"
+  ],
+  "data_files": [
+    "s3://silver/events/data/created_at_day=2024-01-01/00000-122-2b003686-883a-4051-aef1-d2637e330e95-0-00001.parquet"
+  ],
+  "trino_events_count": 153619,
+  "trino_push_events_count": 110370,
+  "trino_conflicts_count": 0,
+  "config": "config/local.yml"
+}

@@ -1,4 +1,4 @@
-"""Spark/Iceberg silver driver: global deduplication and typed PushEvent extraction."""
+"""Spark/Iceberg silver driver: global deduplication and typed event extraction."""
 
 import argparse
 import hashlib
@@ -12,28 +12,11 @@ from pathlib import Path
 from gh_ecosystem.bronze import bronze_schema, resolve_path
 from gh_ecosystem.contracts import utc_timestamp
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, load_config, read_csv, utc_now, write_csv
-from gh_ecosystem.silver.events import extract_push_event
+from gh_ecosystem.silver.events import extract_typed_event
 from gh_ecosystem.spark_runtime import create_spark, distribute_package, sql_identifier
 
 
 ROOT = Path(__file__).resolve().parents[3]
-
-PUSH_EVENT_COLUMNS = (
-    ("event_id", "string", False),
-    ("event_type", "string", False),
-    ("actor_id", "bigint", False),
-    ("repo_id", "bigint", False),
-    ("org_id", "bigint", True),
-    ("created_at", "timestamp", False),
-    ("push_id", "bigint", True),
-    ("size", "bigint", True),
-    ("distinct_size", "bigint", True),
-    ("ref", "string", True),
-    ("head", "string", True),
-    ("before", "string", True),
-    ("commit_count", "bigint", True),
-)
-
 
 def _canonical_created_at(value):
     if isinstance(value, datetime):
@@ -96,12 +79,15 @@ def deduplicate_records(records):
     return deduped, conflicts
 
 
-def push_events_schema():
-    from pyspark.sql.types import LongType, StringType, StructField, StructType, TimestampType
-    kinds = {"string": StringType, "bigint": LongType, "timestamp": TimestampType}
+def typed_event_schema(table, common_schema):
+    from pyspark.sql.types import BooleanType, LongType, StringType, StructField, StructType
+    kinds = {"string": StringType, "bigint": LongType, "boolean": BooleanType}
     return StructType([
-        StructField(name, kinds[kind](), nullable)
-        for name, kind, nullable in PUSH_EVENT_COLUMNS
+        *(common_schema[name] for name in table["common_columns"]),
+        *(
+            StructField(name, kinds[spec["type"]](), spec["nullable"])
+            for name, spec in table["payload_columns"].items()
+        ),
     ])
 
 
@@ -125,12 +111,9 @@ def _hash_partition(rows):
         yield record
 
 
-def _extract_push_partition(rows):
+def _extract_typed_partition(rows, table):
     for row in rows:
-        record = row.asDict(recursive=False)
-        extracted = extract_push_event(record)
-        if extracted is not None:
-            yield extracted
+        yield extract_typed_event(row.asDict(recursive=False), table)
 
 
 def _ensure_silver_tables(spark, config, contract):
@@ -150,18 +133,6 @@ def _ensure_silver_tables(spark, config, contract):
         "TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet')"
     )
 
-    push_table = f"{namespace}.{sql_identifier('push_events')}"
-    push_fields = ", ".join(
-        f"{sql_identifier(name)} {kind}" + ("" if nullable else " NOT NULL")
-        for name, kind, nullable in PUSH_EVENT_COLUMNS
-    )
-    spark.sql(
-        f"CREATE TABLE IF NOT EXISTS {push_table} ({push_fields}) USING iceberg "
-        "PARTITIONED BY (days(created_at))"
-        f"{_location_clause(config, 'silver', 'push_events')} "
-        "TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet')"
-    )
-
     conflicts_table = f"{namespace}.{sql_identifier('conflicts')}"
     spark.sql(
         f"CREATE TABLE IF NOT EXISTS {conflicts_table} ("
@@ -173,7 +144,24 @@ def _ensure_silver_tables(spark, config, contract):
         f"{_location_clause(config, 'silver', 'conflicts')} "
         "TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet')"
     )
-    return events_table, push_table, conflicts_table
+    return events_table, conflicts_table
+
+
+def _ensure_typed_table(spark, config, table, schema):
+    catalog = sql_identifier(config["iceberg"]["catalog_name"])
+    zone, entity = table["name"].split(".")
+    identifier = f"{catalog}.{sql_identifier(zone)}.{sql_identifier(entity)}"
+    columns = ", ".join(
+        f"{sql_identifier(field.name)} {field.dataType.simpleString()}" + ("" if field.nullable else " NOT NULL")
+        for field in schema
+    )
+    spark.sql(
+        f"CREATE TABLE IF NOT EXISTS {identifier} ({columns}) USING iceberg "
+        "PARTITIONED BY (days(created_at))"
+        f"{_location_clause(config, zone, entity)} "
+        "TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet')"
+    )
+    return identifier
 
 
 def record_silver_evidence(config, config_path, result):
@@ -184,6 +172,7 @@ def record_silver_evidence(config, config_path, result):
     csv_path = resolve_path(config["inspection"]["experiments_path"])
     rows = read_csv(csv_path, EXPERIMENT_COLUMNS)
     source = result["source_table"]
+    typed_events = result.get("typed_events", {})
     metrics = [
         ("silver.bronze_records_read", result["bronze_records_read"]),
         ("silver.events_count", result["silver_events_written"]),
@@ -191,6 +180,11 @@ def record_silver_evidence(config, config_path, result):
         ("silver.duplicates_removed", result["duplicates_removed"]),
         ("silver.conflicts_detected", result["conflicts_detected"]),
     ]
+    metrics.extend(
+        (f"{details['table'].split('.', 1)[1]}_count", details["table_count"])
+        for event_type, details in typed_events.items()
+        if event_type != "PushEvent"
+    )
     if "trino_events_count" in result:
         metrics.append(("silver.trino_events_count", result["trino_events_count"]))
     if "trino_push_events_count" in result:
@@ -199,7 +193,7 @@ def record_silver_evidence(config, config_path, result):
         metrics.append(("silver.trino_conflicts_count", result["trino_conflicts_count"]))
     for metric, value in metrics:
         rows.append({
-            "experiment_id": "ISSUE-14",
+            "experiment_id": "ISSUE-15" if typed_events else "ISSUE-14",
             "run_id": result["run_id"],
             "recorded_at": result["recorded_at"],
             "config": result["config"],
@@ -212,7 +206,7 @@ def record_silver_evidence(config, config_path, result):
 
 
 def build_silver(config_path, *, spark=None):
-    """Build silver.events, silver.push_events and silver.conflicts in Iceberg from bronze.events."""
+    """Build the common, typed and conflict Iceberg tables from bronze.events."""
     from pyspark import StorageLevel
     from pyspark.sql import Window, functions as F
     from pyspark.sql.types import StringType, StructField, StructType
@@ -228,7 +222,7 @@ def build_silver(config_path, *, spark=None):
     spark = create_spark(config, app_name="gh-silver") if owns_session else spark
     hashed = None
     deduped = None
-    push_df = None
+    typed = {}
     conflicts_df = None
     package_resource = None
 
@@ -238,8 +232,9 @@ def build_silver(config_path, *, spark=None):
         bronze_columns = list(contract["bronze"]["columns"].keys())
         bronze_df = bronze_df.select(*bronze_columns)
 
+        common_schema = bronze_schema(contract)
         hashed_schema = StructType([
-            *bronze_schema(contract).fields,
+            *common_schema.fields,
             StructField("_content_hash", StringType(), False),
         ])
         hashed = spark.createDataFrame(
@@ -276,39 +271,59 @@ def build_silver(config_path, *, spark=None):
         )
 
         # Materialize deduped and conflicts, then release hashed immediately to bound local disk usage
-        total_silver_events = deduped.count()
+        source_counts = {row.event_type: row["count"] for row in deduped.groupBy("event_type").count().collect()}
+        total_silver_events = sum(source_counts.values())
         conflicts_detected = conflicts_df.count()
         hashed.unpersist()
         hashed = None
 
-        push_rdd = deduped.where(F.col("event_type") == "PushEvent").rdd.mapPartitions(_extract_push_partition)
-        push_df = spark.createDataFrame(push_rdd, push_events_schema()).persist(StorageLevel.DISK_ONLY)
+        # Validate every typed payload before publishing any replacement snapshot.
+        for table in contract["silver"]:
+            if "payload_columns" not in table:
+                continue
+            event_type = table["event_type"]
+            schema = typed_event_schema(table, common_schema)
+            expected = source_counts.get(event_type, 0)
+            if expected:
+                source_rows = deduped.where(F.col("event_type") == event_type).select(*table["common_columns"], "payload")
+                rows = source_rows.rdd.mapPartitions(lambda records, spec=table: _extract_typed_partition(records, spec))
+                frame = spark.createDataFrame(rows, schema).persist(StorageLevel.DISK_ONLY)
+            else:
+                frame = spark.createDataFrame([], schema)
+            typed[event_type] = (table, frame)
+            if expected and frame.count() != expected:
+                raise ValueError(f"{table['name']} extraction count mismatch for {event_type}")
 
-        # Materialize and validate push_events before touching any Iceberg snapshots
-        total_push_events = push_df.count()
         duplicate_count = total_bronze_records - total_silver_events
-
-        events_table, push_table, conflicts_table = _ensure_silver_tables(spark, config, contract)
+        events_table, conflicts_table = _ensure_silver_tables(spark, config, contract)
+        typed_identifiers = {
+            event_type: _ensure_typed_table(spark, config, table, frame.schema)
+            for event_type, (table, frame) in typed.items()
+        }
         deduped.writeTo(events_table).overwrite(F.lit(True))
-        push_df.writeTo(push_table).overwrite(F.lit(True))
         conflicts_df.writeTo(conflicts_table).overwrite(F.lit(True))
-
         spark.catalog.refreshTable(events_table)
-        spark.catalog.refreshTable(push_table)
         spark.catalog.refreshTable(conflicts_table)
-
         written_events = spark.table(events_table)
-        written_push = spark.table(push_table)
         written_conflicts = spark.table(conflicts_table)
-        events_count_after = written_events.count()
-        push_count_after = written_push.count()
+        written_counts = {row.event_type: row["count"] for row in written_events.groupBy("event_type").count().collect()}
         conflicts_count_after = written_conflicts.count()
-        if (
-            events_count_after != total_silver_events
-            or push_count_after != total_push_events
-            or conflicts_count_after != conflicts_detected
-        ):
+        if written_counts != source_counts or conflicts_count_after != conflicts_detected:
             raise ValueError("Silver Iceberg count mismatch after commit")
+
+        tables = {"events": events_table.replace("`", ""), "conflicts": conflicts_table.replace("`", "")}
+        typed_evidence = {}
+        for event_type, (table, frame) in typed.items():
+            identifier = typed_identifiers[event_type]
+            frame.writeTo(identifier).overwrite(F.lit(True))
+            spark.catalog.refreshTable(identifier)
+            count = spark.table(identifier).count()
+            expected = written_counts.get(event_type, 0)
+            if count != expected:
+                raise ValueError(f"{table['name']} count mismatch for {event_type}: Silver={expected}, typed={count}")
+            qualified_name = identifier.replace("`", "")
+            tables[table["name"].split(".")[1]] = qualified_name
+            typed_evidence[event_type] = {"table": qualified_name, "source_count": expected, "table_count": count}
 
         partitions = {
             str(r["event_date"]): r["count"]
@@ -316,7 +331,7 @@ def build_silver(config_path, *, spark=None):
         }
         push_partitions = {
             str(r["event_date"]): r["count"]
-            for r in written_push.groupBy(F.to_date("created_at").alias("event_date")).count().collect()
+            for r in spark.table(typed_identifiers["PushEvent"]).groupBy(F.to_date("created_at").alias("event_date")).count().collect()
         }
         partition_fields = spark.table(events_table + ".partitions").schema["partition"].dataType.fieldNames()
         data_files = [r["file_path"] for r in spark.table(events_table + ".files").select("file_path").collect()]
@@ -327,16 +342,13 @@ def build_silver(config_path, *, spark=None):
             "recorded_at": utc_now(),
             "zone": "silver",
             "source_table": bronze_table.replace("`", ""),
-            "tables": {
-                "events": events_table.replace("`", ""),
-                "push_events": push_table.replace("`", ""),
-                "conflicts": conflicts_table.replace("`", ""),
-            },
+            "tables": tables,
+            "typed_events": typed_evidence,
             "bronze_records_read": total_bronze_records,
-            "silver_events_written": events_count_after,
+            "silver_events_written": sum(written_counts.values()),
             "duplicates_removed": duplicate_count,
             "conflicts_detected": conflicts_count_after,
-            "push_events_written": push_count_after,
+            "push_events_written": typed_evidence["PushEvent"]["table_count"],
             "partitions": partitions,
             "push_partitions": push_partitions,
             "partition_fields": partition_fields,
@@ -345,7 +357,9 @@ def build_silver(config_path, *, spark=None):
         print("SILVER_RESULT=" + json.dumps(result, ensure_ascii=False), flush=True)
         return result
     finally:
-        for frame in (push_df, conflicts_df, deduped, hashed):
+        for _, frame in typed.values():
+            frame.unpersist()
+        for frame in (conflicts_df, deduped, hashed):
             if frame is not None:
                 frame.unpersist()
         if owns_session:

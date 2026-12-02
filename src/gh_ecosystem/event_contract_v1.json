@@ -109,7 +109,12 @@
         "days(created_at)"
       ],
       "common_columns_ref": "silver.events",
-      "typed_columns_status": "Define full payload field coverage and evolution in S2; no typed-table implementation in issue #1."
+      "common_columns": ["event_id", "event_type", "actor_id", "repo_id", "org_id", "created_at"],
+      "payload_columns": {
+        "ref": {"source": "ref", "type": "string", "nullable": true},
+        "ref_type": {"source": "ref_type", "type": "string", "nullable": false},
+        "master_branch": {"source": "master_branch", "type": "string", "nullable": true}
+      }
     },
     {
       "name": "silver.delete_events",
@@ -123,7 +128,11 @@
         "days(created_at)"
       ],
       "common_columns_ref": "silver.events",
-      "typed_columns_status": "Define full payload field coverage and evolution in S2; no typed-table implementation in issue #1."
+      "common_columns": ["event_id", "event_type", "actor_id", "repo_id", "org_id", "created_at"],
+      "payload_columns": {
+        "ref": {"source": "ref", "type": "string", "nullable": false},
+        "ref_type": {"source": "ref_type", "type": "string", "nullable": false}
+      }
     },
     {
       "name": "silver.fork_events",
@@ -137,7 +146,11 @@
         "days(created_at)"
       ],
       "common_columns_ref": "silver.events",
-      "typed_columns_status": "Define full payload field coverage and evolution in S2; no typed-table implementation in issue #1."
+      "common_columns": ["event_id", "event_type", "actor_id", "repo_id", "org_id", "created_at"],
+      "payload_columns": {
+        "forkee_id": {"source": "forkee.id", "type": "bigint", "nullable": false},
+        "forkee_full_name": {"source": "forkee.full_name", "type": "string", "nullable": false}
+      }
     },
     {
       "name": "silver.gollum_events",
@@ -165,7 +178,15 @@
         "days(created_at)"
       ],
       "common_columns_ref": "silver.events",
-      "typed_columns_status": "Define full payload field coverage and evolution in S2; no typed-table implementation in issue #1."
+      "common_columns": ["event_id", "event_type", "actor_id", "repo_id", "org_id", "created_at"],
+      "payload_columns": {
+        "action": {"source": "action", "type": "string", "nullable": false},
+        "issue_id": {"source": "issue.id", "type": "bigint", "nullable": false},
+        "issue_number": {"source": "issue.number", "type": "bigint", "nullable": false},
+        "comment_id": {"source": "comment.id", "type": "bigint", "nullable": false},
+        "comment_body": {"source": "comment.body", "type": "string", "nullable": true},
+        "pull_request_url": {"source": "issue.pull_request.url", "type": "string", "nullable": true}
+      }
     },
     {
       "name": "silver.issues_events",
@@ -179,7 +200,14 @@
         "days(created_at)"
       ],
       "common_columns_ref": "silver.events",
-      "typed_columns_status": "Define full payload field coverage and evolution in S2; no typed-table implementation in issue #1."
+      "common_columns": ["event_id", "event_type", "actor_id", "repo_id", "org_id", "created_at"],
+      "payload_columns": {
+        "action": {"source": "action", "type": "string", "nullable": false},
+        "issue_id": {"source": "issue.id", "type": "bigint", "nullable": false},
+        "issue_number": {"source": "issue.number", "type": "bigint", "nullable": false},
+        "body": {"source": "issue.body", "type": "string", "nullable": true},
+        "pull_request_url": {"source": "issue.pull_request.url", "type": "string", "nullable": true}
+      }
     },
     {
       "name": "silver.member_events",
@@ -221,7 +249,16 @@
         "days(created_at)"
       ],
       "common_columns_ref": "silver.events",
-      "typed_columns_status": "Define full payload field coverage and evolution in S2; no typed-table implementation in issue #1."
+      "common_columns": ["event_id", "event_type", "actor_id", "repo_id", "org_id", "created_at"],
+      "payload_columns": {
+        "action": {"source": "action", "type": "string", "nullable": false},
+        "pull_request_id": {"source": "pull_request.id", "type": "bigint", "nullable": false},
+        "pull_request_number": {"source": "number", "type": "bigint", "nullable": false},
+        "body": {"source": "pull_request.body", "type": "string", "nullable": true},
+        "merged": {"source": "pull_request.merged", "type": "boolean", "nullable": true},
+        "base_ref": {"source": "pull_request.base.ref", "type": "string", "nullable": true},
+        "head_ref": {"source": "pull_request.head.ref", "type": "string", "nullable": true}
+      }
     },
     {
       "name": "silver.pull_request_review_comment_events",
@@ -235,7 +272,14 @@
         "days(created_at)"
       ],
       "common_columns_ref": "silver.events",
-      "typed_columns_status": "Define full payload field coverage and evolution in S2; no typed-table implementation in issue #1."
+      "common_columns": ["event_id", "event_type", "actor_id", "repo_id", "org_id", "created_at"],
+      "payload_columns": {
+        "action": {"source": "action", "type": "string", "nullable": false},
+        "pull_request_id": {"source": "pull_request.id", "type": "bigint", "nullable": false},
+        "pull_request_number": {"source": "pull_request.number", "type": "bigint", "nullable": false},
+        "comment_id": {"source": "comment.id", "type": "bigint", "nullable": false},
+        "path": {"source": "comment.path", "type": "string", "nullable": true}
+      }
     },
     {
       "name": "silver.pull_request_review_events",
@@ -249,7 +293,14 @@
         "days(created_at)"
       ],
       "common_columns_ref": "silver.events",
-      "typed_columns_status": "Define full payload field coverage and evolution in S2; no typed-table implementation in issue #1."
+      "common_columns": ["event_id", "event_type", "actor_id", "repo_id", "org_id", "created_at"],
+      "payload_columns": {
+        "action": {"source": "action", "type": "string", "nullable": false},
+        "pull_request_id": {"source": "pull_request.id", "type": "bigint", "nullable": false},
+        "pull_request_number": {"source": "pull_request.number", "type": "bigint", "nullable": false},
+        "review_id": {"source": "review.id", "type": "bigint", "nullable": false},
+        "review_state": {"source": "review.state", "type": "string", "nullable": false}
+      }
     },
     {
       "name": "silver.push_events",
@@ -263,7 +314,16 @@
         "days(created_at)"
       ],
       "common_columns_ref": "silver.events",
-      "typed_columns_status": "Define full payload field coverage and evolution in S2; no typed-table implementation in issue #1."
+      "common_columns": ["event_id", "event_type", "actor_id", "repo_id", "org_id", "created_at"],
+      "payload_columns": {
+        "push_id": {"source": "push_id", "type": "bigint", "nullable": true},
+        "size": {"source": "size", "type": "bigint", "nullable": true},
+        "distinct_size": {"source": "distinct_size", "type": "bigint", "nullable": true},
+        "ref": {"source": "ref", "type": "string", "nullable": true},
+        "head": {"source": "head", "type": "string", "nullable": true},
+        "before": {"source": "before", "type": "string", "nullable": true},
+        "commit_count": {"source": "commits", "type": "bigint", "nullable": true, "transform": "array_length"}
+      }
     },
     {
       "name": "silver.release_events",
@@ -277,7 +337,14 @@
         "days(created_at)"
       ],
       "common_columns_ref": "silver.events",
-      "typed_columns_status": "Define full payload field coverage and evolution in S2; no typed-table implementation in issue #1."
+      "common_columns": ["event_id", "event_type", "actor_id", "repo_id", "org_id", "created_at"],
+      "payload_columns": {
+        "action": {"source": "action", "type": "string", "nullable": false},
+        "release_id": {"source": "release.id", "type": "bigint", "nullable": false},
+        "tag_name": {"source": "release.tag_name", "type": "string", "nullable": false},
+        "draft": {"source": "release.draft", "type": "boolean", "nullable": true},
+        "prerelease": {"source": "release.prerelease", "type": "boolean", "nullable": true}
+      }
     },
     {
       "name": "silver.watch_events",
@@ -291,7 +358,10 @@
         "days(created_at)"
       ],
       "common_columns_ref": "silver.events",
-      "typed_columns_status": "Define full payload field coverage and evolution in S2; no typed-table implementation in issue #1."
+      "common_columns": ["event_id", "event_type", "actor_id", "repo_id", "org_id", "created_at"],
+      "payload_columns": {
+        "action": {"source": "action", "type": "string", "nullable": false}
+      }
     }
   ],
   "gold": [
