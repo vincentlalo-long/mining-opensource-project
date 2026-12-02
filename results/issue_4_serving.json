@@ -1,10 +1,10 @@
 {
-  "issue": "https://github.com/vincentlalo-long/mining-opensource-project/issues/14",
-  "run_id": "5d76837f-fd4a-4ab3-9d9e-2f07db44ed34",
-  "recorded_at": "2026-12-01T15:55:03.324215Z",
+  "issue": "https://github.com/vincentlalo-long/mining-opensource-project/issues/4",
+  "run_id": "80226386-965b-48ee-94a0-b4fbfce6ad1c",
+  "recorded_at": "2026-11-22T12:24:01.706728Z",
   "config": "config/local.yml",
   "source_hour": "2024-01-01-0",
-  "source_table": "iceberg.gold.event_volume_daily",
+  "gold_file": "data/gold/event_volume_daily/event_date=2024-01-01/volume.jsonl",
   "gold_rows": 15,
   "gold_event_count": 153619,
   "trino": {

@@ -7,14 +7,15 @@ from pathlib import Path
 
 from gh_ecosystem.bronze import resolve_path
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, load_config, read_csv, utc_now, write_csv
-from gh_ecosystem.spark_runtime import create_spark, distribute_package, sql_identifier
+from gh_ecosystem.silver.driver import _location_clause
+from gh_ecosystem.spark_runtime import create_spark, sql_identifier
 
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def _ensure_gold_table(spark, catalog_name):
-    catalog = sql_identifier(catalog_name)
+def _ensure_gold_table(spark, config):
+    catalog = sql_identifier(config["iceberg"]["catalog_name"])
     namespace = f"{catalog}.{sql_identifier('gold')}"
     spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {namespace}")
 
@@ -25,7 +26,8 @@ def _ensure_gold_table(spark, catalog_name):
         "event_type string NOT NULL, "
         "event_count bigint NOT NULL"
         ") USING iceberg "
-        "PARTITIONED BY (event_date) "
+        "PARTITIONED BY (event_date)"
+        f"{_location_clause(config, 'gold', 'event_volume_daily')} "
         "TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet')"
     )
     return table
@@ -73,23 +75,9 @@ def build_gold(config_path, *, spark=None):
     owns_session = spark is None
     spark = create_spark(config, app_name="gh-gold") if owns_session else spark
     aggregated = None
-    package_resource = None
 
     try:
-        package_resource = distribute_package(spark)
         silver_df = spark.table(silver_table)
-        silver_count = silver_df.count()
-        if not silver_count:
-            raise ValueError(f"No silver events found in {silver_table.replace('`', '')}")
-
-        invalid_count = silver_df.where(
-            F.col("created_at").isNull()
-            | F.col("event_type").isNull()
-            | (F.length(F.trim("event_type")) == 0)
-        ).count()
-        if invalid_count:
-            raise ValueError(f"Found {invalid_count} silver events with missing created_at or event_type")
-
         aggregated = (
             silver_df.select(
                 F.to_date("created_at").alias("event_date"),
@@ -101,13 +89,22 @@ def build_gold(config_path, *, spark=None):
             .persist(StorageLevel.DISK_ONLY)
         )
 
-        # Materialize before overwriting the Iceberg snapshot
+        # Materialize and validate on the small aggregated frame (single scan of silver.events)
         expected_rows = aggregated.count()
-        expected_events = int(aggregated.agg(F.coalesce(F.sum("event_count"), F.lit(0))).first()[0])
-        if expected_events != silver_count:
-            raise ValueError(f"Silver/Gold event count mismatch: silver={silver_count}, gold={expected_events}")
+        if not expected_rows:
+            raise ValueError(f"No silver events found in {silver_table.replace('`', '')}")
 
-        gold_table = _ensure_gold_table(spark, catalog_name)
+        invalid_groups = aggregated.where(
+            F.col("event_date").isNull()
+            | F.col("event_type").isNull()
+            | (F.length(F.trim("event_type")) == 0)
+        ).count()
+        if invalid_groups:
+            raise ValueError(f"Found {invalid_groups} invalid gold group(s) with missing created_at or event_type")
+
+        expected_events = int(aggregated.agg(F.coalesce(F.sum("event_count"), F.lit(0))).first()[0])
+
+        gold_table = _ensure_gold_table(spark, config)
         aggregated.writeTo(gold_table).overwrite(F.lit(True))
 
         spark.catalog.refreshTable(gold_table)
@@ -145,8 +142,6 @@ def build_gold(config_path, *, spark=None):
             aggregated.unpersist()
         if owns_session:
             spark.stop()
-        if package_resource is not None:
-            package_resource.cleanup()
 
 
 def main(argv=None):

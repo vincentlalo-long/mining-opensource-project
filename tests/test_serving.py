@@ -68,7 +68,7 @@ class ServingTests(unittest.TestCase):
                 evidence = serving.serve(config_path, "2024-01-01-0")
 
             verify_mock.assert_called_once_with(hour="2024-01-01-0")
-            saved = json.loads((root / "results" / "issue_4_serving.json").read_text(encoding="utf-8"))
+            saved = json.loads((root / "results" / "issue_14_serving.json").read_text(encoding="utf-8"))
             self.assertEqual(saved, evidence)
             self.assertEqual(saved["config"], "config/local.yml")
             self.assertEqual(saved["source_table"], "iceberg.gold.event_volume_daily")

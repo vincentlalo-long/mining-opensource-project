@@ -5,7 +5,7 @@ import json
 import os
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from gh_ecosystem.gold import driver as gold_driver
@@ -79,6 +79,7 @@ class GoldSparkTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name)
         self.config = copy.deepcopy(LOCAL)
+        self.config["iceberg"]["warehouse"] = str(self.root / "warehouse")
         self.config["inspection"]["experiments_path"] = str(self.path / "experiments.csv")
         self.config["gold"] = {"evidence_path": str(self.path / "gold_evidence.json")}
         self.config_path = self.path / "config.yml"
@@ -90,7 +91,7 @@ class GoldSparkTests(unittest.TestCase):
         df = self.spark.createDataFrame(rows, bronze_schema(contract))
         df.writeTo("gh_ecosystem.silver.events").append()
 
-    def test_event_volume_daily_idempotency_and_stale_partition_cleanup(self):
+    def test_event_volume_daily_rows_idempotency_and_stale_partition_cleanup(self):
         d1 = datetime(2024, 1, 1, 10, 0, tzinfo=timezone.utc)
         d2 = datetime(2024, 1, 2, 10, 0, tzinfo=timezone.utc)
         ing = datetime(2024, 1, 1, 11, 0, tzinfo=timezone.utc)
@@ -108,6 +109,17 @@ class GoldSparkTests(unittest.TestCase):
         self.assertEqual(result["partition_fields"], ["event_date"])
         self.assertFalse(list(self.path.rglob("*.jsonl")))
 
+        # Row-level assertions on gold.event_volume_daily
+        gold_rows = {
+            (r.event_date, r.event_type): r.event_count
+            for r in self.spark.table("gh_ecosystem.gold.event_volume_daily").collect()
+        }
+        self.assertEqual(gold_rows, {
+            (date(2024, 1, 1), "PushEvent"): 2,
+            (date(2024, 1, 1), "WatchEvent"): 1,
+            (date(2024, 1, 2), "PushEvent"): 1,
+        })
+
         # Idempotent rerun
         rerun = gold_driver.build_gold(self.config_path, spark=self.spark)
         self.assertEqual(rerun["total_metric_rows"], 3)
@@ -120,6 +132,27 @@ class GoldSparkTests(unittest.TestCase):
         self.assertEqual(cleaned["total_event_count"], 3)
         self.assertEqual(cleaned["partitions"], {"2024-01-01": 2})
         self.assertEqual(self.spark.table("gh_ecosystem.gold.event_volume_daily.partitions").count(), 1)
+
+    def test_blank_event_type_fails_without_corrupting_existing_snapshot(self):
+        d1 = datetime(2024, 1, 1, 10, 0, tzinfo=timezone.utc)
+        ing = datetime(2024, 1, 1, 11, 0, tzinfo=timezone.utc)
+        self.seed_silver([
+            ("e1", "PushEvent", 1, 10, None, d1, "{}", ing, "https://data.gharchive.org/2024-01-01-10.json.gz"),
+        ])
+        gold_driver.build_gold(self.config_path, spark=self.spark)
+
+        # Inject a row with a blank event_type
+        self.seed_silver([
+            ("e2", "   ", 2, 20, None, d1, "{}", ing, "https://data.gharchive.org/2024-01-01-10.json.gz"),
+        ])
+        with self.assertRaisesRegex(ValueError, "invalid gold group"):
+            gold_driver.build_gold(self.config_path, spark=self.spark)
+
+        # Previous gold snapshot remains intact
+        gold_rows = self.spark.table("gh_ecosystem.gold.event_volume_daily").collect()
+        self.assertEqual(len(gold_rows), 1)
+        self.assertEqual((gold_rows[0].event_date, gold_rows[0].event_type, gold_rows[0].event_count),
+                         (date(2024, 1, 1), "PushEvent", 1))
 
 
 if __name__ == "__main__":

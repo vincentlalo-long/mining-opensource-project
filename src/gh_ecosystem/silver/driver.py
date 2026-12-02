@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -17,11 +18,26 @@ from gh_ecosystem.spark_runtime import create_spark, distribute_package, sql_ide
 
 ROOT = Path(__file__).resolve().parents[3]
 
+PUSH_EVENT_COLUMNS = (
+    ("event_id", "string", False),
+    ("event_type", "string", False),
+    ("actor_id", "bigint", False),
+    ("repo_id", "bigint", False),
+    ("org_id", "bigint", True),
+    ("created_at", "timestamp", False),
+    ("push_id", "bigint", True),
+    ("size", "bigint", True),
+    ("distinct_size", "bigint", True),
+    ("ref", "string", True),
+    ("head", "string", True),
+    ("before", "string", True),
+    ("commit_count", "bigint", True),
+)
+
 
 def _canonical_created_at(value):
     if isinstance(value, datetime):
-        stamp = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-        return stamp.isoformat().replace("+00:00", "Z")
+        return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
     return utc_timestamp(value)
 
 
@@ -82,21 +98,24 @@ def deduplicate_records(records):
 
 def push_events_schema():
     from pyspark.sql.types import LongType, StringType, StructField, StructType, TimestampType
+    kinds = {"string": StringType, "bigint": LongType, "timestamp": TimestampType}
     return StructType([
-        StructField("event_id", StringType(), False),
-        StructField("event_type", StringType(), False),
-        StructField("actor_id", LongType(), False),
-        StructField("repo_id", LongType(), False),
-        StructField("org_id", LongType(), True),
-        StructField("created_at", TimestampType(), False),
-        StructField("push_id", LongType(), True),
-        StructField("size", LongType(), True),
-        StructField("distinct_size", LongType(), True),
-        StructField("ref", StringType(), True),
-        StructField("head", StringType(), True),
-        StructField("before", StringType(), True),
-        StructField("commit_count", LongType(), True),
+        StructField(name, kinds[kind](), nullable)
+        for name, kind, nullable in PUSH_EVENT_COLUMNS
     ])
+
+
+def _location_clause(config, zone, entity):
+    """Return an Iceberg LOCATION clause pointing to the zone bucket when using S3 warehouse."""
+    warehouse = config["iceberg"]["warehouse"]
+    if not warehouse.startswith("s3://"):
+        return ""
+    bucket = config["storage"]["buckets"][zone]
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", bucket):
+        raise ValueError(f"Invalid S3 bucket name: {bucket!r}")
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", entity):
+        raise ValueError(f"Invalid table entity name: {entity!r}")
+    return f" LOCATION 's3://{bucket}/{entity}'"
 
 
 def _hash_partition(rows):
@@ -114,8 +133,8 @@ def _extract_push_partition(rows):
             yield extracted
 
 
-def _ensure_silver_tables(spark, catalog_name, contract):
-    catalog = sql_identifier(catalog_name)
+def _ensure_silver_tables(spark, config, contract):
+    catalog = sql_identifier(config["iceberg"]["catalog_name"])
     namespace = f"{catalog}.{sql_identifier('silver')}"
     spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {namespace}")
 
@@ -126,28 +145,20 @@ def _ensure_silver_tables(spark, catalog_name, contract):
     )
     spark.sql(
         f"CREATE TABLE IF NOT EXISTS {events_table} ({bronze_fields}) USING iceberg "
-        "PARTITIONED BY (days(created_at)) "
+        "PARTITIONED BY (days(created_at))"
+        f"{_location_clause(config, 'silver', 'events')} "
         "TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet')"
     )
 
     push_table = f"{namespace}.{sql_identifier('push_events')}"
+    push_fields = ", ".join(
+        f"{sql_identifier(name)} {kind}" + ("" if nullable else " NOT NULL")
+        for name, kind, nullable in PUSH_EVENT_COLUMNS
+    )
     spark.sql(
-        f"CREATE TABLE IF NOT EXISTS {push_table} ("
-        "event_id string NOT NULL, "
-        "event_type string NOT NULL, "
-        "actor_id bigint NOT NULL, "
-        "repo_id bigint NOT NULL, "
-        "org_id bigint, "
-        "created_at timestamp NOT NULL, "
-        "push_id bigint, "
-        "size bigint, "
-        "distinct_size bigint, "
-        "ref string, "
-        "head string, "
-        "before string, "
-        "commit_count bigint"
-        ") USING iceberg "
-        "PARTITIONED BY (days(created_at)) "
+        f"CREATE TABLE IF NOT EXISTS {push_table} ({push_fields}) USING iceberg "
+        "PARTITIONED BY (days(created_at))"
+        f"{_location_clause(config, 'silver', 'push_events')} "
         "TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet')"
     )
 
@@ -158,7 +169,8 @@ def _ensure_silver_tables(spark, catalog_name, contract):
         "occurrences bigint NOT NULL, "
         "distinct_hashes array<string> NOT NULL, "
         "source_files array<string> NOT NULL"
-        ") USING iceberg "
+        ") USING iceberg"
+        f"{_location_clause(config, 'silver', 'conflicts')} "
         "TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet')"
     )
     return events_table, push_table, conflicts_table
@@ -183,6 +195,8 @@ def record_silver_evidence(config, config_path, result):
         metrics.append(("silver.trino_events_count", result["trino_events_count"]))
     if "trino_push_events_count" in result:
         metrics.append(("silver.trino_push_events_count", result["trino_push_events_count"]))
+    if "trino_conflicts_count" in result:
+        metrics.append(("silver.trino_conflicts_count", result["trino_conflicts_count"]))
     for metric, value in metrics:
         rows.append({
             "experiment_id": "ISSUE-14",
@@ -261,16 +275,20 @@ def build_silver(config_path, *, spark=None):
             .persist(StorageLevel.DISK_ONLY)
         )
 
+        # Materialize deduped and conflicts, then release hashed immediately to bound local disk usage
+        total_silver_events = deduped.count()
+        conflicts_detected = conflicts_df.count()
+        hashed.unpersist()
+        hashed = None
+
         push_rdd = deduped.where(F.col("event_type") == "PushEvent").rdd.mapPartitions(_extract_push_partition)
         push_df = spark.createDataFrame(push_rdd, push_events_schema()).persist(StorageLevel.DISK_ONLY)
 
-        # Materialize and validate all outputs before touching Iceberg snapshots
-        total_silver_events = deduped.count()
+        # Materialize and validate push_events before touching any Iceberg snapshots
         total_push_events = push_df.count()
-        conflicts_detected = conflicts_df.count()
         duplicate_count = total_bronze_records - total_silver_events
 
-        events_table, push_table, conflicts_table = _ensure_silver_tables(spark, catalog_name, contract)
+        events_table, push_table, conflicts_table = _ensure_silver_tables(spark, config, contract)
         deduped.writeTo(events_table).overwrite(F.lit(True))
         push_df.writeTo(push_table).overwrite(F.lit(True))
         conflicts_df.writeTo(conflicts_table).overwrite(F.lit(True))
@@ -281,9 +299,15 @@ def build_silver(config_path, *, spark=None):
 
         written_events = spark.table(events_table)
         written_push = spark.table(push_table)
+        written_conflicts = spark.table(conflicts_table)
         events_count_after = written_events.count()
         push_count_after = written_push.count()
-        if events_count_after != total_silver_events or push_count_after != total_push_events:
+        conflicts_count_after = written_conflicts.count()
+        if (
+            events_count_after != total_silver_events
+            or push_count_after != total_push_events
+            or conflicts_count_after != conflicts_detected
+        ):
             raise ValueError("Silver Iceberg count mismatch after commit")
 
         partitions = {
@@ -311,7 +335,7 @@ def build_silver(config_path, *, spark=None):
             "bronze_records_read": total_bronze_records,
             "silver_events_written": events_count_after,
             "duplicates_removed": duplicate_count,
-            "conflicts_detected": conflicts_detected,
+            "conflicts_detected": conflicts_count_after,
             "push_events_written": push_count_after,
             "partitions": partitions,
             "push_partitions": push_partitions,

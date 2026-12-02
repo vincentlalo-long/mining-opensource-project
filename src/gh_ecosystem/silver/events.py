@@ -7,10 +7,8 @@ from gh_ecosystem.contracts import utc_timestamp
 
 
 def normalize_timestamp(value):
-    """Preserve datetime objects for Spark and ISO strings for pure-Python callers."""
+    """Convert Spark/Python datetimes (naive OS-local or aware) to UTC and validate ISO strings."""
     if isinstance(value, datetime):
-        if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
         return value.astimezone(timezone.utc)
     return utc_timestamp(value)
 

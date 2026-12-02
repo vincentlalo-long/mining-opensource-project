@@ -128,7 +128,8 @@ def cluster_job(config, name, hour=None, *, job="bronze"):
     if hour and spec["supports_hour"]:
         args += ["--hour", hour]
     variables = [{"name": "POD_IP", "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}}},
-                 {"name": "PYTHONPATH", "value": "/runtime/package.zip"}]
+                 {"name": "PYTHONPATH", "value": "/runtime/package.zip"},
+                 {"name": "TZ", "value": "UTC"}]
     for settings, field, secret, key in (
         (config["storage"], "s3_access_key_env", "minio-credentials", "MINIO_ROOT_USER"),
         (config["storage"], "s3_secret_key_env", "minio-credentials", "MINIO_ROOT_PASSWORD"),
@@ -281,7 +282,7 @@ def docker_submit(config, config_path, hour, env, credential_names, *, job="bron
         path.write_text(json.dumps(adapted), encoding="utf-8")
         Path(temporary).chmod(0o755)
         path.chmod(0o644)
-        command = ["docker", "run", "--rm", *network, "--mount", f"type=bind,src={ROOT},dst=/workspace", "-w", "/workspace"]
+        command = ["docker", "run", "--rm", *network, "--env", "TZ=UTC", "--mount", f"type=bind,src={ROOT},dst=/workspace", "-w", "/workspace"]
         for key in credential_names:
             command += ["--env", key]
         command += [SPARK_IMAGE, "/opt/spark/bin/spark-submit", *spark_arguments(config),
@@ -313,16 +314,20 @@ def trino_query(config, query):
     trino_url = config["bronze"]["trino_url"]
     request = urllib.request.Request(trino_url.rstrip("/") + "/v1/statement",
                                      data=query.encode(), headers={"X-Trino-User": "gh-spark-check"}, method="POST")
+    rows = []
     while True:
         with urllib.request.urlopen(request, timeout=30) as response:
             page = json.load(response)
         if "error" in page:
             raise ValueError("Trino verification failed: " + page["error"]["message"])
         if page.get("data"):
-            return page["data"]
+            rows.extend(page["data"])
         if "nextUri" not in page:
-            raise ValueError("Trino returned no rows")
+            break
         request = urllib.request.Request(page["nextUri"], headers={"X-Trino-User": "gh-spark-check"})
+    if not rows:
+        raise ValueError("Trino returned no rows")
+    return rows
 
 
 def trino_count(config, table):
@@ -347,13 +352,17 @@ def verify_trino(config, result, job="bronze"):
     if job == "silver":
         events_count = trino_count(config, result["tables"]["events"])
         push_count = trino_count(config, result["tables"]["push_events"])
+        conflicts_count = trino_count(config, result["tables"]["conflicts"])
         if events_count != result["silver_events_written"]:
             raise ValueError(f"Spark/Trino silver.events count mismatch: Spark={result['silver_events_written']}, Trino={events_count}")
         if push_count != result["push_events_written"]:
             raise ValueError(f"Spark/Trino silver.push_events count mismatch: Spark={result['push_events_written']}, Trino={push_count}")
+        if conflicts_count != result["conflicts_detected"]:
+            raise ValueError(f"Spark/Trino silver.conflicts count mismatch: Spark={result['conflicts_detected']}, Trino={conflicts_count}")
         result["trino_events_count"] = events_count
         result["trino_push_events_count"] = push_count
-        return f"{events_count} silver events / {push_count} push events"
+        result["trino_conflicts_count"] = conflicts_count
+        return f"{events_count} silver events / {push_count} push events / {conflicts_count} conflicts"
     if job == "gold":
         row_count, event_count = trino_gold_totals(config, result["table"])
         if row_count != result["total_metric_rows"] or event_count != result["total_event_count"]:
@@ -377,13 +386,18 @@ def main(argv=None):
     if args.hour and not spec["supports_hour"]:
         raise ValueError(f"--hour is not supported for {args.job}; {args.job} always rebuilds globally")
     config = load_config(args.config)
+    section = spec["evidence_section"]
+    if section not in config or not config[section].get("evidence_path"):
+        raise ValueError(
+            f"Missing '{section}.evidence_path' in {args.config}; "
+            "sync config/local.yml with config/contract-local.example.yml"
+        )
     if config["spark"]["master"].startswith("local"):
         env, names = local_environment(config)
         result = docker_submit(config, args.config, args.hour, env, names, job=args.job)
     else:
         result = cluster_submit(config, args.hour, job=args.job)
     summary = verify_trino(config, result, job=args.job)
-    section = spec["evidence_section"]
     config["inspection"]["experiments_path"] = str(host_path(config["inspection"]["experiments_path"]))
     config[section]["evidence_path"] = str(host_path(config[section]["evidence_path"]))
     spec["recorder"](config, args.config, result)

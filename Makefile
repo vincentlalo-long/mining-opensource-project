@@ -120,7 +120,7 @@ gold: ## silver -> gold Iceberg metric tables, one row per date and event type
 	$(call require,jobs/build_gold.py)
 	$(PY) -m gh_ecosystem.spark_submit --job gold --config $(CONFIG)
 
-serve: ## load gold snapshot into Trino Iceberg and create the Superset chart
+serve: ## verify Spark-written gold table in Trino and bootstrap the Superset chart
 	$(call require,src/gh_ecosystem/serving.py)
 	$(PY) -m gh_ecosystem.serving --config $(CONFIG) --hour $(SMOKE_HOUR)
 

@@ -104,7 +104,7 @@ def serve(config_path, hour=None):
         "superset": superset_result,
         "status": "complete",
     }
-    path = ROOT / "results/issue_4_serving.json"
+    path = ROOT / "results/issue_14_serving.json"
     path.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     print(f"Serving evidence: {path.relative_to(ROOT).as_posix()}")
     print(f"Trino: {trino_result['rows']} rows / {trino_result['event_count']} events from {table_fqn}")

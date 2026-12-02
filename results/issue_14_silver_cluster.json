@@ -1,7 +1,7 @@
 {
   "status": "success",
-  "run_id": "543b0a00-9117-41a5-bdcb-a6afa17906e6",
-  "recorded_at": "2026-12-01T16:01:45.313106Z",
+  "run_id": "c9852c15-1d55-4308-b5bc-66fe94561f45",
+  "recorded_at": "2026-12-02T08:41:08.944980Z",
   "zone": "silver",
   "source_table": "gh_ecosystem.bronze.events",
   "tables": {
@@ -24,10 +24,11 @@
     "created_at_day"
   ],
   "data_files": [
-    "s3://bronze/warehouse/silver/events/data/created_at_day=2024-01-01/00000-200-39ea77f9-dc7d-4782-92ec-747924f23e26-0-00001.parquet"
+    "s3://silver/events/data/created_at_day=2024-01-01/00000-200-93d8446f-8eeb-4ba0-ad05-57b5a26d8b1a-0-00001.parquet"
   ],
-  "driver_job": "silver-76bcf58a6d",
+  "driver_job": "silver-c72f4f52a3",
   "trino_events_count": 153619,
   "trino_push_events_count": 110370,
+  "trino_conflicts_count": 0,
   "config": "config/contract-cluster.example.yml"
 }
