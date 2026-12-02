@@ -68,5 +68,11 @@
   "bronze": {
     "evidence_path": "results/issue_13_bronze.json",
     "trino_url": "http://localhost:8080"
+  },
+  "silver": {
+    "evidence_path": "results/issue_14_silver.json"
+  },
+  "gold": {
+    "evidence_path": "results/issue_14_gold.json"
   }
 }

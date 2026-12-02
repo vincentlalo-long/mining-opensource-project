@@ -1,4 +1,4 @@
-"""Runtime adapter behind make bronze: pinned Docker local Spark or a k3d driver Job."""
+"""Shared Spark runtime adapter for bronze, silver and gold: pinned Docker local Spark or k3d driver Job."""
 
 import argparse
 import base64
@@ -17,10 +17,52 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from gh_ecosystem.bronze import record_evidence, resolve_path
+from gh_ecosystem.bronze import record_evidence as record_bronze_evidence, resolve_path
+from gh_ecosystem.gold.driver import record_gold_evidence
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, MANIFEST_COLUMNS, load_config, read_csv, read_manifest, write_csv
 from gh_ecosystem.platform import CLUSTER, NAMESPACE, ROOT, SPARK_IMAGE
+from gh_ecosystem.silver.driver import record_silver_evidence
 from gh_ecosystem.spark_runtime import sql_identifier
+
+
+# Backwards-compatible alias used by existing tests
+record_evidence = record_bronze_evidence
+
+JOB_SPECS = {
+    "bronze": {
+        "script": "jobs/build_bronze.py",
+        "runtime_script": "build_bronze.py",
+        "marker": "BRONZE_RESULT=",
+        "evidence_section": "bronze",
+        "needs_manifest": True,
+        "supports_hour": True,
+        "recorder": record_bronze_evidence,
+    },
+    "silver": {
+        "script": "jobs/build_silver.py",
+        "runtime_script": "build_silver.py",
+        "marker": "SILVER_RESULT=",
+        "evidence_section": "silver",
+        "needs_manifest": False,
+        "supports_hour": False,
+        "recorder": record_silver_evidence,
+    },
+    "gold": {
+        "script": "jobs/build_gold.py",
+        "runtime_script": "build_gold.py",
+        "marker": "GOLD_RESULT=",
+        "evidence_section": "gold",
+        "needs_manifest": False,
+        "supports_hour": False,
+        "recorder": record_gold_evidence,
+    },
+}
+
+
+def job_spec(job):
+    if job not in JOB_SPECS:
+        raise ValueError(f"Unsupported Spark job: {job!r}; expected one of {sorted(JOB_SPECS)}")
+    return JOB_SPECS[job]
 
 
 def run(command, *, capture=False, env=None, input_text=None, check=True):
@@ -74,15 +116,20 @@ def memory_mib(value):
     return (size + 1024**2 - 1) // 1024**2
 
 
-def cluster_job(config, name, hour):
+def cluster_job(config, name, hour=None, *, job="bronze"):
+    spec = job_spec(job)
     memory = memory_mib(config["spark"]["driver_memory"]) + memory_mib(config["spark"]["driver_memory_overhead"])
-    args = spark_arguments(config) + ["--conf", "spark.driver.host=$(POD_IP)",
-                                    "--conf", "spark.driver.bindAddress=0.0.0.0",
-                                    "/runtime/build_bronze.py", "--config", "/runtime/config.json"]
-    if hour:
+    args = spark_arguments(config) + [
+        "--conf", "spark.driver.host=$(POD_IP)",
+        "--conf", "spark.driver.bindAddress=0.0.0.0",
+        "/runtime/" + spec["runtime_script"],
+        "--config", "/runtime/config.json",
+    ]
+    if hour and spec["supports_hour"]:
         args += ["--hour", hour]
     variables = [{"name": "POD_IP", "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}}},
-                 {"name": "PYTHONPATH", "value": "/runtime/package.zip"}]
+                 {"name": "PYTHONPATH", "value": "/runtime/package.zip"},
+                 {"name": "TZ", "value": "UTC"}]
     for settings, field, secret, key in (
         (config["storage"], "s3_access_key_env", "minio-credentials", "MINIO_ROOT_USER"),
         (config["storage"], "s3_secret_key_env", "minio-credentials", "MINIO_ROOT_PASSWORD"),
@@ -95,7 +142,7 @@ def cluster_job(config, name, hour):
                      "ttlSecondsAfterFinished": 3600,
                      "template": {"spec": {"restartPolicy": "Never", "enableServiceLinks": False,
                         "automountServiceAccountToken": False,
-                        "containers": [{"name": "bronze", "image": SPARK_IMAGE, "imagePullPolicy": "IfNotPresent",
+                        "containers": [{"name": job, "image": SPARK_IMAGE, "imagePullPolicy": "IfNotPresent",
                             "command": ["/opt/spark/bin/spark-submit"], "args": args, "env": variables,
                             "volumeMounts": [{"name": "input", "mountPath": "/runtime", "readOnly": True}],
                             "resources": {"requests": {"cpu": "250m", "memory": f"{memory}Mi"},
@@ -103,13 +150,13 @@ def cluster_job(config, name, hour):
                         "volumes": [{"name": "input", "configMap": {"name": name + "-input"}}]}}}}
 
 
-def parse_result(logs):
-    matches = [line.split("BRONZE_RESULT=", 1)[1] for line in logs.splitlines() if "BRONZE_RESULT=" in line]
+def parse_result(logs, *, marker="BRONZE_RESULT="):
+    matches = [line.split(marker, 1)[1] for line in logs.splitlines() if marker in line]
     if len(matches) != 1:
-        raise ValueError("Expected exactly one BRONZE_RESULT in Spark logs")
+        raise ValueError(f"Expected exactly one {marker.rstrip('=')} in Spark logs")
     result = json.loads(matches[0])
     if result.get("status") != "success":
-        raise ValueError("Spark did not report a successful Bronze commit")
+        raise ValueError(f"Spark did not report a successful commit for {marker.rstrip('=')}")
     return result
 
 
@@ -118,45 +165,58 @@ def check_trino_count(result, count):
         raise ValueError(f"Spark/Trino count mismatch: Spark={result['table_count']}, Trino={count}")
 
 
-def cluster_configmap(config, name, hour, owner_uid):
-    adapted = copy.deepcopy(config)
-    adapted["inspection"]["manifest_path"] = "/runtime/manifest.csv"
+def _adapt_container_paths(adapted, job):
+    adapted["inspection"]["experiments_path"] = f"/tmp/{job}/experiments.csv"
+    section = job_spec(job)["evidence_section"]
+    if section in adapted:
+        adapted[section]["evidence_path"] = f"/tmp/{job}/evidence.json"
+    return adapted
+
+
+def cluster_configmap(config, name, hour, owner_uid, *, job="bronze"):
+    spec = job_spec(job)
+    adapted = _adapt_container_paths(copy.deepcopy(config), job)
     adapted["inspection"]["contract_path"] = "/runtime/contract.json"
-    adapted["inspection"]["experiments_path"] = "/tmp/bronze/experiments.csv"
-    adapted["bronze"]["evidence_path"] = "/tmp/bronze/evidence.json"
     package = io.BytesIO()
     with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in (ROOT / "src/gh_ecosystem").rglob("*.py"):
             archive.write(path, path.relative_to(ROOT / "src").as_posix())
-    manifest = read_manifest(host_path(config["inspection"]["manifest_path"]))
-    if hour and (hour not in manifest or manifest[hour]["status"] != "ok"):
-        raise ValueError(f"Raw hour {hour} is not verified; run make ingest HOUR={hour}")
-    selected = [manifest[hour]] if hour else [r for r in manifest.values() if r["status"] == "ok"]
-    stream = io.StringIO()
-    writer = csv.DictWriter(stream, fieldnames=MANIFEST_COLUMNS, lineterminator="\n")
-    writer.writeheader()
-    writer.writerows(selected)
+    data = {
+        "config.json": json.dumps(adapted),
+        "contract.json": host_path(config["inspection"]["contract_path"]).read_text(encoding="utf-8"),
+        spec["runtime_script"]: (ROOT / spec["script"]).read_text(encoding="utf-8"),
+    }
+    if spec["needs_manifest"]:
+        adapted["inspection"]["manifest_path"] = "/runtime/manifest.csv"
+        data["config.json"] = json.dumps(adapted)
+        manifest = read_manifest(host_path(config["inspection"]["manifest_path"]))
+        if hour and (hour not in manifest or manifest[hour]["status"] != "ok"):
+            raise ValueError(f"Raw hour {hour} is not verified; run make ingest HOUR={hour}")
+        selected = [manifest[hour]] if hour else [r for r in manifest.values() if r["status"] == "ok"]
+        stream = io.StringIO()
+        writer = csv.DictWriter(stream, fieldnames=MANIFEST_COLUMNS, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(selected)
+        data["manifest.csv"] = stream.getvalue()
     configmap = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {
                     "name": name + "-input", "namespace": NAMESPACE,
                     "ownerReferences": [{"apiVersion": "batch/v1", "kind": "Job", "name": name, "uid": owner_uid}]},
-                 "data": {"config.json": json.dumps(adapted),
-                          "manifest.csv": stream.getvalue(),
-                          "contract.json": host_path(config["inspection"]["contract_path"]).read_text(encoding="utf-8"),
-                          "build_bronze.py": (ROOT / "jobs/build_bronze.py").read_text(encoding="utf-8")},
+                 "data": data,
                  "binaryData": {"package.zip": base64.b64encode(package.getvalue()).decode()}}
     if len(json.dumps(configmap).encode()) >= 1024**2:
-        raise ValueError("Bronze inputs exceed the 1 MiB ConfigMap limit; use SCOPE_HOUR to submit a bounded batch")
+        raise ValueError(f"{job.title()} inputs exceed the 1 MiB ConfigMap limit; submit a smaller batch")
     return configmap
 
 
-def cluster_submit(config, hour):
-    name = "bronze-" + uuid.uuid4().hex[:10]
+def cluster_submit(config, hour=None, *, job="bronze"):
+    spec = job_spec(job)
+    name = f"{job}-" + uuid.uuid4().hex[:10]
     # Validate the input bound before creating any Kubernetes resources.
-    inputs = cluster_configmap(config, name, hour, "pending")
-    kube("create", "-f", "-", input_text=json.dumps(cluster_job(config, name, hour)))
+    inputs = cluster_configmap(config, name, hour, "pending", job=job)
+    kube("create", "-f", "-", input_text=json.dumps(cluster_job(config, name, hour, job=job)))
     try:
-        job = json.loads(kube("get", "job", name, "-o", "json", capture=True).stdout)
-        inputs["metadata"]["ownerReferences"][0]["uid"] = job["metadata"]["uid"]
+        job_obj = json.loads(kube("get", "job", name, "-o", "json", capture=True).stdout)
+        inputs["metadata"]["ownerReferences"][0]["uid"] = job_obj["metadata"]["uid"]
         # Unique names and create avoid kubectl's last-applied annotation size limit.
         kube("create", "-f", "-", input_text=json.dumps(inputs))
     except Exception:
@@ -170,7 +230,7 @@ def cluster_submit(config, hour):
             print(logs, end="", flush=True)
             if status.get("failed"):
                 raise RuntimeError(f"Spark driver Job {name} failed; inspect kubectl logs job/{name} -n {NAMESPACE}")
-            result = parse_result(logs)
+            result = parse_result(logs, marker=spec["marker"])
             result["driver_job"] = name
             return result
         time.sleep(2)
@@ -200,7 +260,8 @@ def local_environment(config):
     return env, required
 
 
-def docker_submit(config, config_path, hour, env, credential_names):
+def docker_submit(config, config_path, hour, env, credential_names, *, job="bronze"):
+    spec = job_spec(job)
     if run(["docker", "image", "inspect", SPARK_IMAGE], capture=True, check=False).returncode:
         raise ValueError(f"Missing {SPARK_IMAGE}; run make up to build the Spark runtime")
     ips = None
@@ -211,9 +272,7 @@ def docker_submit(config, config_path, hour, env, credential_names):
         ips = {service: kube("get", "service", service, "-o", "jsonpath={.spec.clusterIP}", capture=True).stdout
                for service in ("minio", "postgres")}
         network = ["--network", "container:" + node]
-    adapted = docker_config(config, ips)
-    adapted["inspection"]["experiments_path"] = "/tmp/bronze/experiments.csv"
-    adapted["bronze"]["evidence_path"] = "/tmp/bronze/evidence.json"
+    adapted = _adapt_container_paths(docker_config(config, ips), job)
     if ips is None:
         network += ["--add-host=host.docker.internal:host-gateway"]
     directory = ROOT / "data/runtime"
@@ -223,12 +282,12 @@ def docker_submit(config, config_path, hour, env, credential_names):
         path.write_text(json.dumps(adapted), encoding="utf-8")
         Path(temporary).chmod(0o755)
         path.chmod(0o644)
-        command = ["docker", "run", "--rm", *network, "--mount", f"type=bind,src={ROOT},dst=/workspace", "-w", "/workspace"]
+        command = ["docker", "run", "--rm", *network, "--env", "TZ=UTC", "--mount", f"type=bind,src={ROOT},dst=/workspace", "-w", "/workspace"]
         for key in credential_names:
             command += ["--env", key]
         command += [SPARK_IMAGE, "/opt/spark/bin/spark-submit", *spark_arguments(config),
-                    "jobs/build_bronze.py", "--config", "/workspace/" + path.relative_to(ROOT).as_posix()]
-        if hour:
+                    spec["script"], "--config", "/workspace/" + path.relative_to(ROOT).as_posix()]
+        if hour and spec["supports_hour"]:
             command += ["--hour", hour]
         completed = run(command, env=env, capture=True, check=False)
         print(completed.stdout, end="", flush=True)
@@ -236,49 +295,113 @@ def docker_submit(config, config_path, hour, env, credential_names):
             print(completed.stderr, end="", flush=True)
         if completed.returncode:
             raise RuntimeError(f"Spark Docker job failed ({completed.returncode}); see driver logs above")
-        return parse_result(completed.stdout)
+        return parse_result(completed.stdout, marker=spec["marker"])
 
 
-def trino_count(config, table):
-    catalog = sql_identifier(config["bronze"].get("trino_catalog", "iceberg"))
+def _trino_table_name(config, table):
+    catalog = sql_identifier(config.get("bronze", {}).get("trino_catalog", "iceberg"))
     # Trino uses double quotes for identifiers, Spark uses backticks.
-    name = (catalog + "." + ".".join(sql_identifier(p) for p in table.split(".")[-2:])).replace("`", '"')
-    query = "SELECT count(*) FROM " + name
+    return (catalog + "." + ".".join(sql_identifier(p) for p in table.split(".")[-2:])).replace("`", '"')
+
+
+def trino_query(config, query):
     if shutil.which("kubectl") and kube("get", "deployment", "trino", capture=True, check=False).returncode == 0:
         output = kube("exec", "deploy/trino", "--", "trino", "--output-format", "CSV_UNQUOTED", "--execute", query, capture=True).stdout.strip()
-        return int(output)
-    request = urllib.request.Request(config["bronze"]["trino_url"].rstrip("/") + "/v1/statement",
-                                     data=query.encode(), headers={"X-Trino-User": "gh-bronze-check"}, method="POST")
+        lines = [line for line in output.splitlines() if line.strip()]
+        if not lines:
+            raise ValueError("Trino returned empty output")
+        return [row for row in csv.reader(lines)]
+    trino_url = config["bronze"]["trino_url"]
+    request = urllib.request.Request(trino_url.rstrip("/") + "/v1/statement",
+                                     data=query.encode(), headers={"X-Trino-User": "gh-spark-check"}, method="POST")
+    rows = []
     while True:
         with urllib.request.urlopen(request, timeout=30) as response:
             page = json.load(response)
         if "error" in page:
             raise ValueError("Trino verification failed: " + page["error"]["message"])
         if page.get("data"):
-            return int(page["data"][0][0])
+            rows.extend(page["data"])
         if "nextUri" not in page:
-            raise ValueError("Trino returned no count")
-        request = urllib.request.Request(page["nextUri"], headers={"X-Trino-User": "gh-bronze-check"})
+            break
+        request = urllib.request.Request(page["nextUri"], headers={"X-Trino-User": "gh-spark-check"})
+    if not rows:
+        raise ValueError("Trino returned no rows")
+    return rows
+
+
+def trino_count(config, table):
+    rows = trino_query(config, "SELECT count(*) FROM " + _trino_table_name(config, table))
+    return int(rows[0][0])
+
+
+def trino_gold_totals(config, table):
+    rows = trino_query(
+        config,
+        "SELECT count(*), coalesce(sum(event_count), 0) FROM " + _trino_table_name(config, table),
+    )
+    return int(rows[0][0]), int(rows[0][1])
+
+
+def verify_trino(config, result, job="bronze"):
+    if job == "bronze":
+        count = trino_count(config, result["table"])
+        check_trino_count(result, count)
+        result["trino_count"] = count
+        return f"{count} events"
+    if job == "silver":
+        events_count = trino_count(config, result["tables"]["events"])
+        push_count = trino_count(config, result["tables"]["push_events"])
+        conflicts_count = trino_count(config, result["tables"]["conflicts"])
+        if events_count != result["silver_events_written"]:
+            raise ValueError(f"Spark/Trino silver.events count mismatch: Spark={result['silver_events_written']}, Trino={events_count}")
+        if push_count != result["push_events_written"]:
+            raise ValueError(f"Spark/Trino silver.push_events count mismatch: Spark={result['push_events_written']}, Trino={push_count}")
+        if conflicts_count != result["conflicts_detected"]:
+            raise ValueError(f"Spark/Trino silver.conflicts count mismatch: Spark={result['conflicts_detected']}, Trino={conflicts_count}")
+        result["trino_events_count"] = events_count
+        result["trino_push_events_count"] = push_count
+        result["trino_conflicts_count"] = conflicts_count
+        return f"{events_count} silver events / {push_count} push events / {conflicts_count} conflicts"
+    if job == "gold":
+        row_count, event_count = trino_gold_totals(config, result["table"])
+        if row_count != result["total_metric_rows"] or event_count != result["total_event_count"]:
+            raise ValueError(
+                f"Spark/Trino gold count mismatch: Spark={result['total_metric_rows']}/{result['total_event_count']}, "
+                f"Trino={row_count}/{event_count}"
+            )
+        result["trino_row_count"] = row_count
+        result["trino_event_count"] = event_count
+        return f"{row_count} gold rows / {event_count} events"
+    raise ValueError(f"Unsupported job for Trino verification: {job!r}")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--job", choices=sorted(JOB_SPECS), default="bronze")
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--hour")
     args = parser.parse_args(argv)
+    spec = job_spec(args.job)
+    if args.hour and not spec["supports_hour"]:
+        raise ValueError(f"--hour is not supported for {args.job}; {args.job} always rebuilds globally")
     config = load_config(args.config)
+    section = spec["evidence_section"]
+    if section not in config or not config[section].get("evidence_path"):
+        raise ValueError(
+            f"Missing '{section}.evidence_path' in {args.config}; "
+            "sync config/local.yml with config/contract-local.example.yml"
+        )
     if config["spark"]["master"].startswith("local"):
         env, names = local_environment(config)
-        result = docker_submit(config, args.config, args.hour, env, names)
+        result = docker_submit(config, args.config, args.hour, env, names, job=args.job)
     else:
-        result = cluster_submit(config, args.hour)
-    count = trino_count(config, result["table"])
-    check_trino_count(result, count)
-    result["trino_count"] = count
+        result = cluster_submit(config, args.hour, job=args.job)
+    summary = verify_trino(config, result, job=args.job)
     config["inspection"]["experiments_path"] = str(host_path(config["inspection"]["experiments_path"]))
-    config["bronze"]["evidence_path"] = str(host_path(config["bronze"]["evidence_path"]))
-    record_evidence(config, args.config, result)
-    print(f"Verified Spark/Iceberg/Trino: {count} events; evidence={config['bronze']['evidence_path']}")
+    config[section]["evidence_path"] = str(host_path(config[section]["evidence_path"]))
+    spec["recorder"](config, args.config, result)
+    print(f"Verified Spark/Iceberg/Trino ({args.job}): {summary}; evidence={config[section]['evidence_path']}")
     return 0
 
 

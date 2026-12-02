@@ -1,0 +1,24 @@
+{
+  "status": "success",
+  "run_id": "df465d6a-0a99-49be-999f-db7386093ed6",
+  "recorded_at": "2026-12-02T08:42:30.659857Z",
+  "zone": "gold",
+  "metric": "event_volume_daily",
+  "source_table": "gh_ecosystem.silver.events",
+  "table": "gh_ecosystem.gold.event_volume_daily",
+  "total_metric_rows": 15,
+  "total_event_count": 153619,
+  "partitions": {
+    "2024-01-01": 15
+  },
+  "partition_fields": [
+    "event_date"
+  ],
+  "data_files": [
+    "s3://gold/event_volume_daily/data/event_date=2024-01-01/00000-81-18e7b4c9-5db7-4784-beed-447a6bbb5ef3-0-00001.parquet"
+  ],
+  "driver_job": "gold-1700180f84",
+  "trino_row_count": 15,
+  "trino_event_count": 153619,
+  "config": "config/contract-cluster.example.yml"
+}

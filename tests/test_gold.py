@@ -1,15 +1,23 @@
-"""Unit tests for gold layer metrics."""
+"""Gold metric unit tests and optional real Spark/Iceberg regression tests."""
 
+import copy
 import json
+import os
 import tempfile
 import unittest
+from datetime import date, datetime, timezone
 from pathlib import Path
 
+from gh_ecosystem.gold import driver as gold_driver
 from gh_ecosystem.gold.activity import compute_event_volume_daily
-from gh_ecosystem.gold.driver import build_gold
+from gh_ecosystem.ingest import load_config
 
 
-class GoldTests(unittest.TestCase):
+ROOT = Path(__file__).resolve().parents[1]
+LOCAL = load_config(ROOT / "config/contract-local.example.yml")
+
+
+class GoldUnitTests(unittest.TestCase):
     def test_compute_event_volume_daily(self):
         events = [
             {"created_at": "2024-01-01T01:00:00Z", "event_type": "PushEvent"},
@@ -31,90 +39,120 @@ class GoldTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compute_event_volume_daily([{"event_id": "1", "created_at": "2024-01-01T00:00:00Z"}])
 
-    def test_build_gold_idempotent_rerun(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = Path(temp_dir)
-            silver_dir = temp_path / "data" / "silver" / "events" / "event_date=2024-01-01"
-            silver_dir.mkdir(parents=True, exist_ok=True)
 
-            events = [
-                {"event_id": "1", "created_at": "2024-01-01T10:00:00Z", "event_type": "PushEvent"},
-                {"event_id": "2", "created_at": "2024-01-01T11:00:00Z", "event_type": "PushEvent"},
-                {"event_id": "3", "created_at": "2024-01-01T12:00:00Z", "event_type": "WatchEvent"},
-            ]
-            (silver_dir / "events.jsonl").write_text(
-                "\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8"
-            )
+@unittest.skipUnless(os.environ.get("GOLD_SPARK_TEST") == "1", "use make test-gold-spark")
+class GoldSparkTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from pyspark.sql import SparkSession
+        cls.temporary = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.temporary.name)
+        cls.spark = (
+            SparkSession.builder.master("local[2]")
+            .appName("gold-regression")
+            .config("spark.sql.session.timeZone", "UTC")
+            .config("spark.sql.shuffle.partitions", "2")
+            .config("spark.sql.catalog.gh_ecosystem", "org.apache.iceberg.spark.SparkCatalog")
+            .config("spark.sql.catalog.gh_ecosystem.type", "hadoop")
+            .config("spark.sql.catalog.gh_ecosystem.warehouse", str(cls.root / "warehouse"))
+            .getOrCreate()
+        )
+        cls.spark.sparkContext.setLogLevel("ERROR")
 
-            config_path = temp_path / "config.json"
-            config_data = {
-                "storage": {
-                    "raw_dir": str(temp_path / "data" / "raw"),
-                    "buckets": {"silver": "silver", "gold": "gold"},
-                }
-            }
-            config_path.write_text(json.dumps(config_data), encoding="utf-8")
+    @classmethod
+    def tearDownClass(cls):
+        cls.spark.stop()
+        cls.temporary.cleanup()
 
-            res1 = build_gold(config_path)
-            res2 = build_gold(config_path)
-            self.assertEqual(res1["total_metric_rows"], 2)
-            self.assertEqual(res2["total_metric_rows"], 2)
+    def setUp(self):
+        for table in ("silver.events", "gold.event_volume_daily"):
+            self.spark.sql(f"DROP TABLE IF EXISTS gh_ecosystem.{table} PURGE")
+        self.spark.sql("CREATE NAMESPACE IF NOT EXISTS gh_ecosystem.silver")
+        self.spark.sql(
+            "CREATE TABLE gh_ecosystem.silver.events ("
+            "event_id string NOT NULL, event_type string NOT NULL, actor_id bigint NOT NULL, "
+            "repo_id bigint NOT NULL, org_id bigint, created_at timestamp NOT NULL, "
+            "payload string NOT NULL, ingested_at timestamp NOT NULL, source_file string NOT NULL"
+            ") USING iceberg PARTITIONED BY (days(created_at))"
+        )
+        self.directory = tempfile.TemporaryDirectory(dir=self.root)
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name)
+        self.config = copy.deepcopy(LOCAL)
+        self.config["iceberg"]["warehouse"] = str(self.root / "warehouse")
+        self.config["inspection"]["experiments_path"] = str(self.path / "experiments.csv")
+        self.config["gold"] = {"evidence_path": str(self.path / "gold_evidence.json")}
+        self.config_path = self.path / "config.yml"
+        self.config_path.write_text(json.dumps(self.config), encoding="utf-8")
 
-            # Verification: output file has exactly 2 lines and no CSV was written
-            metric_file = temp_path / "data" / "gold" / "event_volume_daily" / "event_date=2024-01-01" / "volume.jsonl"
-            lines = [line for line in metric_file.read_text(encoding="utf-8").splitlines() if line]
-            self.assertEqual(len(lines), 2)
-            self.assertFalse((temp_path / "data" / "gold" / "event_volume_daily" / "event_date=2024-01-01" / "volume.csv").exists())
+    def seed_silver(self, rows):
+        from gh_ecosystem.bronze import bronze_schema
+        contract = load_config(ROOT / "src/gh_ecosystem/event_contract_v1.json")
+        df = self.spark.createDataFrame(rows, bronze_schema(contract))
+        df.writeTo("gh_ecosystem.silver.events").append()
 
-    def test_build_gold_rebuilds_all_dates_and_removes_stale(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = Path(temp_dir)
-            silver_events = temp_path / "data" / "silver" / "events"
-            day1 = silver_events / "event_date=2024-01-01"
-            day2 = silver_events / "event_date=2024-01-02"
-            day1.mkdir(parents=True)
-            day2.mkdir(parents=True)
+    def test_event_volume_daily_rows_idempotency_and_stale_partition_cleanup(self):
+        d1 = datetime(2024, 1, 1, 10, 0, tzinfo=timezone.utc)
+        d2 = datetime(2024, 1, 2, 10, 0, tzinfo=timezone.utc)
+        ing = datetime(2024, 1, 1, 11, 0, tzinfo=timezone.utc)
+        self.seed_silver([
+            ("e1", "PushEvent", 1, 10, None, d1, "{}", ing, "https://data.gharchive.org/2024-01-01-10.json.gz"),
+            ("e2", "PushEvent", 2, 10, None, d1, "{}", ing, "https://data.gharchive.org/2024-01-01-10.json.gz"),
+            ("e3", "WatchEvent", 3, 20, None, d1, "{}", ing, "https://data.gharchive.org/2024-01-01-10.json.gz"),
+            ("e4", "PushEvent", 4, 30, None, d2, "{}", ing, "https://data.gharchive.org/2024-01-02-10.json.gz"),
+        ])
 
-            day1_events = [
-                {"event_id": "1", "created_at": "2024-01-01T10:00:00Z", "event_type": "PushEvent"},
-                {"event_id": "2", "created_at": "2024-01-01T11:00:00Z", "event_type": "PushEvent"},
-                {"event_id": "3", "created_at": "2024-01-01T12:00:00Z", "event_type": "WatchEvent"},
-            ]
-            day2_events = [
-                {"event_id": "4", "created_at": "2024-01-02T10:00:00Z", "event_type": "PushEvent"},
-            ]
-            (day1 / "events.jsonl").write_text(
-                "\n".join(json.dumps(e) for e in day1_events) + "\n", encoding="utf-8"
-            )
-            (day2 / "events.jsonl").write_text(
-                "\n".join(json.dumps(e) for e in day2_events) + "\n", encoding="utf-8"
-            )
-            # Legacy per-hour file must be ignored as gold input
-            (day1 / "events_2024-01-01-0.jsonl").write_text(
-                json.dumps(day1_events[0]) + "\n", encoding="utf-8"
-            )
+        result = gold_driver.build_gold(self.config_path, spark=self.spark)
+        self.assertEqual(result["total_metric_rows"], 3)
+        self.assertEqual(result["total_event_count"], 4)
+        self.assertEqual(result["partitions"], {"2024-01-01": 2, "2024-01-02": 1})
+        self.assertEqual(result["partition_fields"], ["event_date"])
+        self.assertFalse(list(self.path.rglob("*.jsonl")))
 
-            config_path = temp_path / "config.json"
-            config_data = {
-                "storage": {
-                    "raw_dir": str(temp_path / "data" / "raw"),
-                    "buckets": {"silver": "silver", "gold": "gold"},
-                }
-            }
-            config_path.write_text(json.dumps(config_data), encoding="utf-8")
+        # Row-level assertions on gold.event_volume_daily
+        gold_rows = {
+            (r.event_date, r.event_type): r.event_count
+            for r in self.spark.table("gh_ecosystem.gold.event_volume_daily").collect()
+        }
+        self.assertEqual(gold_rows, {
+            (date(2024, 1, 1), "PushEvent"): 2,
+            (date(2024, 1, 1), "WatchEvent"): 1,
+            (date(2024, 1, 2), "PushEvent"): 1,
+        })
 
-            gold_base = temp_path / "data" / "gold" / "event_volume_daily"
-            (gold_base / "event_date=2023-12-31").mkdir(parents=True)
-            (gold_base / "event_date=2023-12-31" / "volume.jsonl").write_text("", encoding="utf-8")
+        # Idempotent rerun
+        rerun = gold_driver.build_gold(self.config_path, spark=self.spark)
+        self.assertEqual(rerun["total_metric_rows"], 3)
+        self.assertEqual(rerun["total_event_count"], 4)
 
-            res = build_gold(config_path)
-            self.assertEqual(res["total_metric_rows"], 3)
+        # Removing day 2 removes stale gold partition
+        self.spark.sql("DELETE FROM gh_ecosystem.silver.events WHERE event_id = 'e4'")
+        cleaned = gold_driver.build_gold(self.config_path, spark=self.spark)
+        self.assertEqual(cleaned["total_metric_rows"], 2)
+        self.assertEqual(cleaned["total_event_count"], 3)
+        self.assertEqual(cleaned["partitions"], {"2024-01-01": 2})
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.event_volume_daily.partitions").count(), 1)
 
-            day1_volume = gold_base / "event_date=2024-01-01" / "volume.jsonl"
-            day2_volume = gold_base / "event_date=2024-01-02" / "volume.jsonl"
-            self.assertEqual(len(day1_volume.read_text(encoding="utf-8").splitlines()), 2)
-            self.assertEqual(len(day2_volume.read_text(encoding="utf-8").splitlines()), 1)
-            self.assertFalse((gold_base / "event_date=2023-12-31").exists())
+    def test_blank_event_type_fails_without_corrupting_existing_snapshot(self):
+        d1 = datetime(2024, 1, 1, 10, 0, tzinfo=timezone.utc)
+        ing = datetime(2024, 1, 1, 11, 0, tzinfo=timezone.utc)
+        self.seed_silver([
+            ("e1", "PushEvent", 1, 10, None, d1, "{}", ing, "https://data.gharchive.org/2024-01-01-10.json.gz"),
+        ])
+        gold_driver.build_gold(self.config_path, spark=self.spark)
+
+        # Inject a row with a blank event_type
+        self.seed_silver([
+            ("e2", "   ", 2, 20, None, d1, "{}", ing, "https://data.gharchive.org/2024-01-01-10.json.gz"),
+        ])
+        with self.assertRaisesRegex(ValueError, "invalid gold group"):
+            gold_driver.build_gold(self.config_path, spark=self.spark)
+
+        # Previous gold snapshot remains intact
+        gold_rows = self.spark.table("gh_ecosystem.gold.event_volume_daily").collect()
+        self.assertEqual(len(gold_rows), 1)
+        self.assertEqual((gold_rows[0].event_date, gold_rows[0].event_type, gold_rows[0].event_count),
+                         (date(2024, 1, 1), "PushEvent", 1))
 
 
 if __name__ == "__main__":

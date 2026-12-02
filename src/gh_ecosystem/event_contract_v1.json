@@ -672,6 +672,14 @@
     "spark.cache_batch_rows": {
       "type": "integer",
       "purpose": "Bound cached columnar batches when variable-sized payload strings are large."
+    },
+    "silver.evidence_path": {
+      "type": "string",
+      "purpose": "Silver Iceberg correctness evidence, without credentials."
+    },
+    "gold.evidence_path": {
+      "type": "string",
+      "purpose": "Gold Iceberg correctness evidence, without credentials."
     }
   },
   "config_invariants": {

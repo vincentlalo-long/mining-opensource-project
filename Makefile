@@ -27,7 +27,7 @@ define require
 	@[ -e $(1) ] || { printf 'not implemented yet: %s\n' '$(1)'; exit 1; }
 endef
 
-.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-silver test-gold test-serving bronze silver gold serve all exp fault doctor up down
+.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-silver test-silver-spark test-gold test-gold-spark test-serving bronze silver gold serve all exp fault doctor up down
 
 help: ## list targets
 	@printf 'targets (CONFIG=%s):\n' '$(CONFIG)'
@@ -96,25 +96,31 @@ test-bronze-spark: ## run real Spark/Iceberg regression tests (requires the Spar
 test-silver: ## exercise silver deduplication and typed PushEvent extraction
 	$(PY) -m unittest discover -s tests -p 'test_silver.py' -v
 
+test-silver-spark: ## run real Spark/Iceberg silver regression tests (requires the Spark runtime)
+	SILVER_SPARK_TEST=1 $(PY) -m unittest discover -s tests -p 'test_silver.py' -v
+
 test-gold: ## exercise gold daily volume aggregation and metrics
 	$(PY) -m unittest discover -s tests -p 'test_gold.py' -v
+
+test-gold-spark: ## run real Spark/Iceberg gold regression tests (requires the Spark runtime)
+	GOLD_SPARK_TEST=1 $(PY) -m unittest discover -s tests -p 'test_gold.py' -v
 
 test-serving: ## exercise Trino/Superset serving orchestration without cluster access
 	$(PY) -m unittest discover -s tests -p 'test_serving.py' -v
 
 bronze: ## raw .json.gz -> bronze.events; SCOPE_HOUR=... for one UTC hour
 	$(call require,jobs/build_bronze.py)
-	$(PY) -m gh_ecosystem.spark_submit --config $(CONFIG) $(if $(SCOPE_HOUR),--hour $(SCOPE_HOUR),)
+	$(PY) -m gh_ecosystem.spark_submit --job bronze --config $(CONFIG) $(if $(SCOPE_HOUR),--hour $(SCOPE_HOUR),)
 
-silver: ## bronze -> silver typed tables, always deduplicated globally
+silver: ## bronze -> silver Iceberg tables, always deduplicated globally
 	$(call require,jobs/build_silver.py)
-	$(SPARK) jobs/build_silver.py --config $(CONFIG)
+	$(PY) -m gh_ecosystem.spark_submit --job silver --config $(CONFIG)
 
-gold: ## silver -> gold metric tables, one row per date and event type
+gold: ## silver -> gold Iceberg metric tables, one row per date and event type
 	$(call require,jobs/build_gold.py)
-	$(SPARK) jobs/build_gold.py --config $(CONFIG)
+	$(PY) -m gh_ecosystem.spark_submit --job gold --config $(CONFIG)
 
-serve: ## load gold snapshot into Trino Iceberg and create the Superset chart
+serve: ## verify Spark-written gold table in Trino and bootstrap the Superset chart
 	$(call require,src/gh_ecosystem/serving.py)
 	$(PY) -m gh_ecosystem.serving --config $(CONFIG) --hour $(SMOKE_HOUR)
 
