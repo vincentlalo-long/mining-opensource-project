@@ -139,6 +139,15 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), self.archive)
         self.assertEqual(read_manifest(self.manifest), {HOUR: row})
 
+    def test_existing_manifest_path_spelling_does_not_force_download(self):
+        with patch("urllib.request.urlopen", return_value=Response(self.archive)):
+            path, row, _, _ = acquire_sample(self.config, HOUR)
+        row["local_path"] = f"{path.parent.as_posix()}/../{path.parent.name}/{path.name}"
+        write_csv(self.manifest, MANIFEST_COLUMNS, [row])
+        with patch("urllib.request.urlopen") as download:
+            self.assertTrue(acquire_sample(self.config, HOUR)[3])
+        download.assert_not_called()
+
     def test_concurrent_writer_cannot_lose_manifest_rows(self):
         next_hour = "2024-01-01-1"
 

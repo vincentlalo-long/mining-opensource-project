@@ -27,7 +27,7 @@ define require
 	@[ -e $(1) ] || { printf 'not implemented yet: %s\n' '$(1)'; exit 1; }
 endef
 
-.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-silver test-silver-spark test-gold test-gold-spark test-serving bronze silver gold serve all exp fault doctor up down
+.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-silver test-silver-spark test-gold test-gold-spark test-serving test-pipeline bronze silver gold serve all exp fault doctor up down
 
 help: ## list targets
 	@printf 'targets (CONFIG=%s):\n' '$(CONFIG)'
@@ -49,7 +49,7 @@ check: ## markdown allowlist, no data files and results header
 	|| printf 'OK: no untracked data files outside data/\n'
 	@$(PY) -m gh_ecosystem.status --check-results
 
-test: test-contracts test-capacity test-ingest test-status test-bronze test-spark-runtime test-silver test-gold test-serving ## run all network-free tests
+test: test-contracts test-capacity test-ingest test-status test-bronze test-spark-runtime test-silver test-gold test-serving test-pipeline ## run all network-free tests
 
 inspect: ## inspect one GH Archive hour and record its schema
 	$(call require,src/gh_ecosystem/inspect.py)
@@ -108,6 +108,9 @@ test-gold-spark: ## run real Spark/Iceberg gold regression tests (requires the S
 test-serving: ## exercise Trino/Superset serving orchestration without cluster access
 	$(PY) -m unittest discover -s tests -p 'test_serving.py' -v
 
+test-pipeline: ## exercise the range pipeline without downloading data or starting Spark
+	$(PY) -m unittest discover -s tests -p 'test_pipeline.py' -v
+
 bronze: ## raw .json.gz -> bronze.events; SCOPE_HOUR=... for one UTC hour
 	$(call require,jobs/build_bronze.py)
 	$(PY) -m gh_ecosystem.spark_submit --job bronze --config $(CONFIG) $(if $(SCOPE_HOUR),--hour $(SCOPE_HOUR),)
@@ -126,7 +129,7 @@ serve: ## verify Spark-written gold table in Trino and bootstrap the Superset ch
 
 all: ## run ingest -> bronze -> silver -> gold for the FROM..TO hour range
 	$(call require,src/gh_ecosystem/pipeline.py)
-	$(PY) -m gh_ecosystem.pipeline --from $(FROM) --to $(TO) --config $(CONFIG)
+	$(PY) -m gh_ecosystem.pipeline --from "$(FROM)" --to "$(TO)" --config "$(CONFIG)"
 
 exp: ## run one experiment and append rows to results/experiments.csv
 	$(call require,src/gh_ecosystem/experiments.py)
