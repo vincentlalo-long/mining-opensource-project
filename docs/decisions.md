@@ -111,8 +111,7 @@ Decision: Chuyển `make silver` và `make gold` sang Spark/Iceberg đọc trự
 Why: Khôi phục đầy đủ kiến trúc Spark -> Iceberg/Parquet -> Trino -> Superset của D-004 trên các zone bucket riêng biệt và một catalog JDBC dùng chung, tránh lặp ~250 dòng hạ tầng Docker/k3d submit giữa các tầng và đảm bảo idempotent kèm tự động dọn partition cũ.
 Rejected: Giữ định dạng JSONL cục bộ cho Silver/Gold; để toàn bộ dữ liệu Silver/Gold dồn vào bucket `bronze`; viết submitter Docker/k8s riêng cho từng tầng; để `make serve` xóa và `INSERT` lại bảng Gold từ file cục bộ.
 
-## D-018 — Bảng Silver theo loại sự kiện (#15)
-
-Dùng hợp đồng v1 để khai báo cột chung, đường dẫn trong `payload`, kiểu dữ liệu và khả năng nhận `NULL` cho các bảng Silver chi tiết. `make silver` trích các bảng từ bản ghi đã loại trùng theo `event_id`, giữ một dòng mỗi sự kiện và phân vùng theo `days(created_at)`. `silver.events` giữ chuỗi JSON để truy vết và lưu các loại sự kiện ngoài danh sách bảng chi tiết.
-
-Trường tùy chọn thiếu hoặc `null` được ghi `NULL`. Trường bắt buộc thiếu hoặc `null`, trường sai kiểu và cấu trúc JSON lồng không hợp lệ làm job báo lỗi với loại sự kiện, `event_id` và đường dẫn trường trước khi thay snapshot. Sau khi ghi, số dòng của mỗi bảng chi tiết được đối chiếu với loại tương ứng trong `silver.events`.
+## D-018 — Bảng Silver theo loại sự kiện (#15) (2026-12-03)
+Decision: Dùng hợp đồng v1 để khai báo cột chung, đường dẫn `payload`, kiểu dữ liệu và khả năng nhận `NULL` cho các bảng Silver chi tiết. `make silver` trích một dòng mỗi `event_id` đã loại trùng, phân vùng theo `days(created_at)` và giữ chuỗi JSON gốc trong `silver.events` để truy vết.
+Why: Kiểm tra trường bắt buộc và kiểu dữ liệu trước khi thay snapshot giúp xác định dữ liệu lỗi theo loại sự kiện, `event_id` và đường dẫn trường. Đối chiếu từng bảng chi tiết với `silver.events` qua Spark và Trino để phát hiện chênh lệch sau khi ghi.
+Rejected: Ép kiểu âm thầm, bỏ dòng thiếu trường bắt buộc hoặc chỉ đối chiếu tổng số dòng của tất cả sự kiện.

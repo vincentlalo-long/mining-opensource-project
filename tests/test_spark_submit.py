@@ -270,6 +270,69 @@ class SubmissionTests(unittest.TestCase):
                     spark_submit.main(["--job", "gold", "--config", str(config_path)])
             self.assertEqual((gold_ev.read_bytes(), csv_path.read_bytes()), before_gold)
 
+    def test_typed_silver_reconciles_trino_counts_before_recording(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = copy.deepcopy(LOCAL)
+            evidence = root / "silver.json"
+            csv_path = root / "experiments.csv"
+            config["silver"]["evidence_path"] = str(evidence)
+            config["inspection"]["experiments_path"] = str(csv_path)
+            config_path = root / "config.yml"
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+            write_csv(csv_path, spark_submit.EXPERIMENT_COLUMNS, [])
+
+            tables = {name: f"gh_ecosystem.silver.{name}" for name in (
+                "events", "conflicts", "push_events", "create_events", "release_events",
+            )}
+            silver_result = {
+                "status": "success", "run_id": "typed-run", "recorded_at": "2024-01-01T00:00:00Z",
+                "source_table": "gh_ecosystem.bronze.events", "tables": tables,
+                "bronze_records_read": 5, "silver_events_written": 5, "duplicates_removed": 0,
+                "conflicts_detected": 0, "push_events_written": 3,
+                "typed_events": {
+                    kind: {"table": tables[table], "source_count": count, "table_count": count}
+                    for kind, table, count in (
+                        ("PushEvent", "push_events", 3), ("CreateEvent", "create_events", 2),
+                        ("ReleaseEvent", "release_events", 0),
+                    )
+                },
+            }
+            table_counts = {tables[name]: count for name, count in (
+                ("events", 5), ("conflicts", 0), ("push_events", 3),
+                ("create_events", 2), ("release_events", 0),
+            )}
+            source_counts = [["PushEvent", "3"], ["CreateEvent", "2"]]
+            cli = ["--job", "silver", "--config", str(config_path)]
+            with patch.object(spark_submit, "local_environment", return_value=({}, [])), \
+                 patch.object(spark_submit, "docker_submit", side_effect=lambda *a, **kw: copy.deepcopy(silver_result)), \
+                 patch.object(spark_submit, "trino_query", return_value=source_counts) as query, \
+                 patch.object(spark_submit, "trino_count", side_effect=lambda config, table: table_counts[table]) as count:
+                self.assertEqual(spark_submit.main(cli), 0)
+                query.assert_called_once_with(config, 'SELECT event_type, count(*) FROM "iceberg"."silver"."events" GROUP BY event_type')
+                self.assertCountEqual([call.args[1] for call in count.call_args_list], tables.values())
+                saved = load_config(evidence)["typed_events"]
+                self.assertEqual(saved["CreateEvent"]["trino_source_count"], 2)
+                self.assertEqual(saved["CreateEvent"]["trino_table_count"], 2)
+                self.assertEqual(saved["ReleaseEvent"]["trino_source_count"], 0)
+                self.assertEqual(saved["ReleaseEvent"]["trino_table_count"], 0)
+                with csv_path.open(newline="", encoding="utf-8") as stream:
+                    metrics = {row["metric"]: row["value"] for row in csv.DictReader(stream)}
+                self.assertEqual(metrics["silver.trino_create_events_count"], "2")
+                self.assertEqual(metrics["silver.trino_release_events_count"], "0")
+
+                before = (evidence.read_bytes(), csv_path.read_bytes())
+                table_counts[tables["create_events"]] = 1
+                with self.assertRaisesRegex(ValueError, "silver\\.create_events.*count mismatch"):
+                    spark_submit.main(cli)
+                self.assertEqual((evidence.read_bytes(), csv_path.read_bytes()), before)
+
+                table_counts[tables["create_events"]] = 2
+                query.return_value = [["PushEvent", "3"], ["CreateEvent", "1"], ["IssuesEvent", "1"]]
+                with self.assertRaisesRegex(ValueError, "silver\\.create_events.*count mismatch"):
+                    spark_submit.main(cli)
+                self.assertEqual((evidence.read_bytes(), csv_path.read_bytes()), before)
+
     def test_missing_evidence_section_fails_before_submitting_spark(self):
         with tempfile.TemporaryDirectory() as directory:
             config = copy.deepcopy(LOCAL)

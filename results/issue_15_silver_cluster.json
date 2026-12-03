@@ -1,79 +1,101 @@
 {
   "status": "success",
-  "run_id": "1109c252-43f5-4d14-a28d-6b73cfab433f",
-  "recorded_at": "2026-12-02T17:34:45.572353Z",
+  "run_id": "161b1e00-bd6f-4a57-b4fd-4a26ca3a66ba",
+  "recorded_at": "2026-12-03T10:24:19.037618Z",
   "zone": "silver",
-  "source_table": "gh_ecosystem.bronze.events",
+  "source_table": "gh_ecosystem_issue15_smoke.bronze.events",
   "tables": {
-    "events": "gh_ecosystem.silver.events",
-    "conflicts": "gh_ecosystem.silver.conflicts",
-    "create_events": "gh_ecosystem.silver.create_events",
-    "delete_events": "gh_ecosystem.silver.delete_events",
-    "fork_events": "gh_ecosystem.silver.fork_events",
-    "issue_comment_events": "gh_ecosystem.silver.issue_comment_events",
-    "issues_events": "gh_ecosystem.silver.issues_events",
-    "pull_request_events": "gh_ecosystem.silver.pull_request_events",
-    "pull_request_review_comment_events": "gh_ecosystem.silver.pull_request_review_comment_events",
-    "pull_request_review_events": "gh_ecosystem.silver.pull_request_review_events",
-    "push_events": "gh_ecosystem.silver.push_events",
-    "release_events": "gh_ecosystem.silver.release_events",
-    "watch_events": "gh_ecosystem.silver.watch_events"
+    "events": "gh_ecosystem_issue15_smoke.silver.events",
+    "conflicts": "gh_ecosystem_issue15_smoke.silver.conflicts",
+    "create_events": "gh_ecosystem_issue15_smoke.silver.create_events",
+    "delete_events": "gh_ecosystem_issue15_smoke.silver.delete_events",
+    "fork_events": "gh_ecosystem_issue15_smoke.silver.fork_events",
+    "issue_comment_events": "gh_ecosystem_issue15_smoke.silver.issue_comment_events",
+    "issues_events": "gh_ecosystem_issue15_smoke.silver.issues_events",
+    "pull_request_events": "gh_ecosystem_issue15_smoke.silver.pull_request_events",
+    "pull_request_review_comment_events": "gh_ecosystem_issue15_smoke.silver.pull_request_review_comment_events",
+    "pull_request_review_events": "gh_ecosystem_issue15_smoke.silver.pull_request_review_events",
+    "push_events": "gh_ecosystem_issue15_smoke.silver.push_events",
+    "release_events": "gh_ecosystem_issue15_smoke.silver.release_events",
+    "watch_events": "gh_ecosystem_issue15_smoke.silver.watch_events"
   },
   "typed_events": {
     "CreateEvent": {
-      "table": "gh_ecosystem.silver.create_events",
+      "table": "gh_ecosystem_issue15_smoke.silver.create_events",
       "source_count": 12107,
-      "table_count": 12107
+      "table_count": 12107,
+      "trino_source_count": 12107,
+      "trino_table_count": 12107
     },
     "DeleteEvent": {
-      "table": "gh_ecosystem.silver.delete_events",
+      "table": "gh_ecosystem_issue15_smoke.silver.delete_events",
       "source_count": 3408,
-      "table_count": 3408
+      "table_count": 3408,
+      "trino_source_count": 3408,
+      "trino_table_count": 3408
     },
     "ForkEvent": {
-      "table": "gh_ecosystem.silver.fork_events",
+      "table": "gh_ecosystem_issue15_smoke.silver.fork_events",
       "source_count": 635,
-      "table_count": 635
+      "table_count": 635,
+      "trino_source_count": 635,
+      "trino_table_count": 635
     },
     "IssueCommentEvent": {
-      "table": "gh_ecosystem.silver.issue_comment_events",
+      "table": "gh_ecosystem_issue15_smoke.silver.issue_comment_events",
       "source_count": 7161,
-      "table_count": 7161
+      "table_count": 7161,
+      "trino_source_count": 7161,
+      "trino_table_count": 7161
     },
     "IssuesEvent": {
-      "table": "gh_ecosystem.silver.issues_events",
+      "table": "gh_ecosystem_issue15_smoke.silver.issues_events",
       "source_count": 3964,
-      "table_count": 3964
+      "table_count": 3964,
+      "trino_source_count": 3964,
+      "trino_table_count": 3964
     },
     "PullRequestEvent": {
-      "table": "gh_ecosystem.silver.pull_request_events",
+      "table": "gh_ecosystem_issue15_smoke.silver.pull_request_events",
       "source_count": 9613,
-      "table_count": 9613
+      "table_count": 9613,
+      "trino_source_count": 9613,
+      "trino_table_count": 9613
     },
     "PullRequestReviewCommentEvent": {
-      "table": "gh_ecosystem.silver.pull_request_review_comment_events",
+      "table": "gh_ecosystem_issue15_smoke.silver.pull_request_review_comment_events",
       "source_count": 276,
-      "table_count": 276
+      "table_count": 276,
+      "trino_source_count": 276,
+      "trino_table_count": 276
     },
     "PullRequestReviewEvent": {
-      "table": "gh_ecosystem.silver.pull_request_review_events",
+      "table": "gh_ecosystem_issue15_smoke.silver.pull_request_review_events",
       "source_count": 1108,
-      "table_count": 1108
+      "table_count": 1108,
+      "trino_source_count": 1108,
+      "trino_table_count": 1108
     },
     "PushEvent": {
-      "table": "gh_ecosystem.silver.push_events",
+      "table": "gh_ecosystem_issue15_smoke.silver.push_events",
       "source_count": 110370,
-      "table_count": 110370
+      "table_count": 110370,
+      "trino_source_count": 110370,
+      "trino_table_count": 110370
     },
     "ReleaseEvent": {
-      "table": "gh_ecosystem.silver.release_events",
+      "table": "gh_ecosystem_issue15_smoke.silver.release_events",
       "source_count": 858,
-      "table_count": 858
+      "table_count": 858,
+      "trino_source_count": 858,
+      "trino_table_count": 858
     },
     "WatchEvent": {
-      "table": "gh_ecosystem.silver.watch_events",
+      "table": "gh_ecosystem_issue15_smoke.silver.watch_events",
       "source_count": 3400,
-      "table_count": 3400
+      "table_count": 3400,
+      "trino_source_count": 3400,
+      "trino_table_count": 3400
     }
   },
   "bronze_records_read": 153619,
@@ -91,11 +113,11 @@
     "created_at_day"
   ],
   "data_files": [
-    "s3://silver/events/data/created_at_day=2024-01-01/00000-850-d1fb7e1c-4187-4676-8dc3-10f3ea67ab4a-0-00001.parquet"
+    "s3://silver-issue15-smoke/events/data/created_at_day=2024-01-01/00000-850-4a66a331-ad61-45f5-b594-fdafca611174-0-00001.parquet"
   ],
-  "driver_job": "silver-f59ebf0dc8",
+  "driver_job": "silver-ea1c2efbe1",
   "trino_events_count": 153619,
   "trino_push_events_count": 110370,
   "trino_conflicts_count": 0,
-  "config": "config/contract-cluster.example.yml"
+  "config": "data/issue15-smoke/cluster.yml"
 }

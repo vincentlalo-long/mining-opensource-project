@@ -359,10 +359,32 @@ def verify_trino(config, result, job="bronze"):
             raise ValueError(f"Spark/Trino silver.push_events count mismatch: Spark={result['push_events_written']}, Trino={push_count}")
         if conflicts_count != result["conflicts_detected"]:
             raise ValueError(f"Spark/Trino silver.conflicts count mismatch: Spark={result['conflicts_detected']}, Trino={conflicts_count}")
+        typed_events = result.get("typed_events", {})
+        if typed_events:
+            events_table = _trino_table_name(config, result["tables"]["events"])
+            source_counts = {
+                event_type: int(count) for event_type, count in trino_query(
+                    config, f"SELECT event_type, count(*) FROM {events_table} GROUP BY event_type"
+                )
+            }
+            for event_type, details in typed_events.items():
+                table = details["table"]
+                source_count = source_counts.get(event_type, 0)
+                table_count = push_count if table == result["tables"]["push_events"] else trino_count(config, table)
+                if not (source_count == table_count == details["source_count"] == details["table_count"]):
+                    raise ValueError(
+                        f"{table} count mismatch for {event_type}: "
+                        f"Spark source={details['source_count']}, table={details['table_count']}; "
+                        f"Trino source={source_count}, table={table_count}"
+                    )
+                details.update(trino_source_count=source_count, trino_table_count=table_count)
         result["trino_events_count"] = events_count
         result["trino_push_events_count"] = push_count
         result["trino_conflicts_count"] = conflicts_count
-        return f"{events_count} silver events / {push_count} push events / {conflicts_count} conflicts"
+        summary = f"{events_count} silver events / {push_count} push events / {conflicts_count} conflicts"
+        if typed_events:
+            summary += f" / {len(typed_events)} typed tables reconciled"
+        return summary
     if job == "gold":
         row_count, event_count = trino_gold_totals(config, result["table"])
         if row_count != result["total_metric_rows"] or event_count != result["total_event_count"]:

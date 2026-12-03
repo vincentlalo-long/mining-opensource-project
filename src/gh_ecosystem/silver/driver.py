@@ -191,6 +191,11 @@ def record_silver_evidence(config, config_path, result):
         metrics.append(("silver.trino_push_events_count", result["trino_push_events_count"]))
     if "trino_conflicts_count" in result:
         metrics.append(("silver.trino_conflicts_count", result["trino_conflicts_count"]))
+    metrics.extend(
+        (f"silver.trino_{details['table'].rsplit('.', 1)[-1]}_count", details["trino_table_count"])
+        for event_type, details in typed_events.items()
+        if event_type != "PushEvent" and "trino_table_count" in details
+    )
     for metric, value in metrics:
         rows.append({
             "experiment_id": "ISSUE-15" if typed_events else "ISSUE-14",
