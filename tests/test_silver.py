@@ -1,4 +1,4 @@
-"""Silver deduplication, typed PushEvent extraction and optional real Spark/Iceberg tests."""
+"""Silver deduplication, typed payload extraction and Spark/Iceberg tests."""
 
 import copy
 import json
@@ -10,14 +10,92 @@ from pathlib import Path
 
 from gh_ecosystem.ingest import load_config
 from gh_ecosystem.silver import driver as silver_driver
-from gh_ecosystem.silver.events import extract_push_event, normalize_timestamp
+from gh_ecosystem.silver.events import extract_push_event, extract_typed_event, normalize_timestamp
 
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = load_config(ROOT / "config/contract-local.example.yml")
+CONTRACT = load_config(ROOT / LOCAL["inspection"]["contract_path"])
+TYPED_TABLES = {table["event_type"]: table for table in CONTRACT["silver"] if "payload_columns" in table}
 
 
 class SilverUnitTests(unittest.TestCase):
+    def test_extracts_typed_columns_for_every_mandatory_event(self):
+        issue = {"id": 20, "number": 2}
+        pull_request = {"id": 30, "number": 3}
+        comment = {"id": 40, "body": "Related to #3"}
+        samples = {
+            "CreateEvent": ({"ref": None, "ref_type": "repository"}, {"ref": None, "ref_type": "repository"}),
+            "DeleteEvent": ({"ref": "test", "ref_type": "branch"}, {"ref": "test", "ref_type": "branch"}),
+            "ForkEvent": ({"forkee": {"id": 99, "full_name": "alice/demo"}}, {"forkee_id": 99, "forkee_full_name": "alice/demo"}),
+            "IssueCommentEvent": (
+                {"action": "created", "issue": {**issue, "pull_request": {"url": "https://example.com/pr/2"}}, "comment": comment},
+                {"issue_id": 20, "issue_number": 2, "comment_id": 40,
+                 "comment_body": "Related to #3", "pull_request_url": "https://example.com/pr/2"},
+            ),
+            "IssuesEvent": ({"action": "opened", "issue": issue}, {"action": "opened", "issue_number": 2, "pull_request_url": None}),
+            "PullRequestEvent": (
+                {"action": "closed", "number": 3,
+                 "pull_request": {**pull_request, "body": "Fixes #2", "merged": False, "base": {"ref": "main"}}},
+                {"pull_request_id": 30, "pull_request_number": 3, "body": "Fixes #2",
+                 "merged": False, "base_ref": "main", "head_ref": None},
+            ),
+            "PullRequestReviewEvent": (
+                {"action": "created", "pull_request": pull_request, "review": {"id": 50, "state": "approved"}},
+                {"review_id": 50, "review_state": "approved", "pull_request_id": 30},
+            ),
+            "PullRequestReviewCommentEvent": (
+                {"action": "created", "pull_request": pull_request, "comment": {**comment, "path": "main.py"}},
+                {"comment_id": 40, "path": "main.py", "pull_request_number": 3},
+            ),
+            "PushEvent": ({"commits": [], "size": 0}, {"commit_count": 0, "size": 0, "ref": None}),
+            "ReleaseEvent": (
+                {"action": "published", "release": {"id": 60, "tag_name": "v1", "draft": False, "prerelease": True}},
+                {"release_id": 60, "tag_name": "v1", "draft": False, "prerelease": True},
+            ),
+            "WatchEvent": ({"action": "started"}, {"action": "started"}),
+        }
+        self.assertEqual(TYPED_TABLES.keys(), samples.keys())
+        for event_type, (payload, expected) in samples.items():
+            with self.subTest(event_type=event_type):
+                table = TYPED_TABLES[event_type]
+                record = self.typed_record(event_type, json.dumps(payload))
+                extracted = extract_typed_event(record, table)
+                self.assertEqual(extracted["event_id"], "sample")
+                self.assertEqual(extracted["event_type"], event_type)
+                self.assertEqual(extracted["created_at"], record["created_at"])
+                self.assertEqual(extracted.keys(), set(table["common_columns"]) | table["payload_columns"].keys())
+                for column, value in expected.items():
+                    self.assertIs(type(extracted[column]), type(value))
+                    self.assertEqual(extracted[column], value)
+
+    @staticmethod
+    def typed_record(event_type, payload):
+        return {
+            "event_id": "sample", "event_type": event_type, "actor_id": 1, "repo_id": 2,
+            "org_id": None, "created_at": "2024-01-01T00:00:00Z", "payload": payload,
+        }
+
+    def test_rejects_malformed_payloads_with_event_id_and_field(self):
+        cases = (
+            ("IssuesEvent", {"action": "opened", "issue": {}}, r"required field payload\.issue\.id is missing"),
+            ("IssuesEvent", {"action": "opened", "issue": {"id": None}}, r"required field payload\.issue\.id is null"),
+            ("IssuesEvent", {"action": "opened", "issue": {"id": "1"}}, r"payload\.issue\.id must be bigint"),
+            ("IssuesEvent", {"action": "opened", "issue": {"id": True}}, r"payload\.issue\.id must be bigint"),
+            ("IssuesEvent", {"action": "opened", "issue": {"id": 2**63}}, r"payload\.issue\.id is outside"),
+            ("IssuesEvent", {"action": "opened", "issue": []}, r"payload\.issue\.id must be inside"),
+            ("IssuesEvent", {"action": "opened", "issue": {"id": 1, "number": 2, "pull_request": []}}, r"payload\.issue\.pull_request\.url must be inside"),
+            ("ReleaseEvent", {"action": "published", "release": {"id": 2, "tag_name": "v1", "draft": 1}}, r"payload\.release\.draft must be boolean"),
+            ("PushEvent", {"ref": 42}, r"payload\.ref must be string"),
+            ("PushEvent", {"commits": {}}, r"payload\.commits must be an array"),
+            ("WatchEvent", "[", r"payload is invalid JSON"),
+            ("WatchEvent", "[]", r"payload must be a JSON object"),
+        )
+        for event_type, payload, error in cases:
+            with self.subTest(event_type=event_type, payload=payload):
+                with self.assertRaisesRegex(ValueError, rf"{event_type} event_id=sample {error}"):
+                    extract_typed_event(self.typed_record(event_type, payload), TYPED_TABLES[event_type])
+
     def test_extract_push_event_typed_fields(self):
         record = {
             "event_id": "1001",
@@ -226,6 +304,11 @@ class SilverSparkTests(unittest.TestCase):
         self.assertEqual(result["duplicates_removed"], 3)
         self.assertEqual(result["conflicts_detected"], 2)
         self.assertEqual(result["push_events_written"], 3)
+        self.assertEqual(result["typed_events"]["WatchEvent"], {
+            "table": "gh_ecosystem.silver.watch_events", "source_count": 1, "table_count": 1,
+        })
+        self.assertEqual(result["typed_events"]["ForkEvent"]["table_count"], 0)
+        self.assertEqual(self.spark.table("gh_ecosystem.silver.watch_events").first().action, "started")
         self.assertEqual(result["partitions"], {"2024-01-01": 3, "2024-01-02": 1})
         self.assertFalse(list(self.path.rglob("*.jsonl")))
 
@@ -252,14 +335,16 @@ class SilverSparkTests(unittest.TestCase):
         self.assertEqual(rerun["push_events_written"], 3)
 
         # Removing 2024-01-02 from bronze removes stale partition from silver tables
-        self.spark.sql("DELETE FROM gh_ecosystem.bronze.events WHERE event_id = 'e2'")
+        self.spark.sql("DELETE FROM gh_ecosystem.bronze.events WHERE event_id IN ('e2', 'e3')")
         cleaned = silver_driver.build_silver(self.config_path, spark=self.spark)
-        self.assertEqual(cleaned["partitions"], {"2024-01-01": 3})
+        self.assertEqual(cleaned["partitions"], {"2024-01-01": 2})
         self.assertEqual(cleaned["push_events_written"], 2)
         self.assertEqual(self.spark.table("gh_ecosystem.silver.events.partitions").count(), 1)
         self.assertEqual(self.spark.table("gh_ecosystem.silver.push_events.partitions").count(), 1)
+        self.assertEqual(cleaned["typed_events"]["WatchEvent"]["table_count"], 0)
+        self.assertEqual(self.spark.table("gh_ecosystem.silver.watch_events.partitions").count(), 0)
 
-    def test_malformed_push_payload_does_not_corrupt_existing_snapshot(self):
+    def test_malformed_typed_payload_does_not_corrupt_existing_snapshot(self):
         t0 = datetime(2024, 1, 1, 0, 10, tzinfo=timezone.utc)
         ing0 = datetime(2024, 1, 1, 1, 0, tzinfo=timezone.utc)
         self.seed_bronze([
@@ -267,16 +352,17 @@ class SilverSparkTests(unittest.TestCase):
         ])
         silver_driver.build_silver(self.config_path, spark=self.spark)
 
-        # Inject a malformed PushEvent payload (size is a string, not an int)
+        # Inject a malformed typed payload after the first Iceberg commit.
         self.seed_bronze([
-            ("bad", "PushEvent", 2, 20, None, t0, '{"push_id":20,"size":"not-an-int","commits":[]}', ing0, "https://data.gharchive.org/2024-01-01-1.json.gz"),
+            ("bad", "ForkEvent", 2, 20, None, t0, '{"forkee":{"id":"20"}}', ing0, "https://data.gharchive.org/2024-01-01-1.json.gz"),
         ])
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(Exception, r"ForkEvent event_id=bad payload\.forkee\.id must be bigint"):
             silver_driver.build_silver(self.config_path, spark=self.spark)
 
         # Previous snapshots remain intact
         self.assertEqual([r.event_id for r in self.spark.table("gh_ecosystem.silver.events").collect()], ["good"])
         self.assertEqual([r.event_id for r in self.spark.table("gh_ecosystem.silver.push_events").collect()], ["good"])
+        self.assertEqual(self.spark.table("gh_ecosystem.silver.fork_events").count(), 0)
 
 
 if __name__ == "__main__":
