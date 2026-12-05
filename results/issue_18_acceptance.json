@@ -1,0 +1,120 @@
+{
+  "issue": "https://github.com/vincentlalo-long/mining-opensource-project/issues/18",
+  "run_id": "4dcbac61-5a4d-45c0-ad48-881c1322a12d",
+  "recorded_at": "2026-12-05T09:49:30.152756Z",
+  "code_commit": "42194c41df8b8e44020eb0981e12ac263de0adf9",
+  "command": "make all FROM=2024-01-01-23 TO=2024-01-02-0 CONFIG=data/issue18-acceptance/config.yml PY=python",
+  "exit_code": 0,
+  "environment": "k3d gh / namespace gh",
+  "config_snapshot": {
+    "contract_version": "v1",
+    "source": {
+      "base_url": "https://data.gharchive.org"
+    },
+    "ingestion": {
+      "max_attempts": 3,
+      "retry_initial_seconds": 1,
+      "retry_max_seconds": 8
+    },
+    "storage": {
+      "raw_dir": "data/raw",
+      "buckets": {
+        "raw": "raw",
+        "bronze": "bronze",
+        "silver": "silver",
+        "gold": "gold"
+      },
+      "s3_endpoint": "http://minio:9000",
+      "s3_region": "us-east-1",
+      "s3_path_style_access": true,
+      "s3_access_key_env": "AWS_ACCESS_KEY_ID",
+      "s3_secret_key_env": "AWS_SECRET_ACCESS_KEY",
+      "spark_raw_dir": "s3a://raw"
+    },
+    "spark": {
+      "master": "spark://spark-master:7077",
+      "session_timezone": "UTC",
+      "shuffle_partitions": 32,
+      "driver_memory": "768m",
+      "executor_memory": "512m",
+      "executor_cores": 1,
+      "executor_instances": 1,
+      "job_timeout_seconds": 2400,
+      "driver_memory_overhead": "512m",
+      "cache_batch_rows": 128
+    },
+    "iceberg": {
+      "catalog_name": "gh_ecosystem",
+      "catalog_type": "jdbc",
+      "jdbc_uri": "jdbc:postgresql://postgres:5432/iceberg_catalog",
+      "jdbc_user_env": "ICEBERG_JDBC_USER",
+      "jdbc_password_env": "ICEBERG_JDBC_PASSWORD",
+      "warehouse": "s3://bronze/warehouse",
+      "file_format": "parquet"
+    },
+    "inspection": {
+      "chunk_bytes": 1048576,
+      "timeout_seconds": 120,
+      "manifest_path": "data/raw/inspection_manifest.csv",
+      "fields_path": "/workspace/results/schema_fields.csv",
+      "event_types_path": "/workspace/results/event_types.csv",
+      "evidence_path": "/workspace/results/issue_1_sample.json",
+      "experiments_path": "results/experiments.csv",
+      "contract_path": "src/gh_ecosystem/event_contract_v1.json",
+      "cluster_config_path": "config/contract-cluster.example.yml"
+    },
+    "capacity": {
+      "sample_hours": 24,
+      "planning_days": [
+        1,
+        7,
+        30
+      ],
+      "raw_budget_bytes": 68719476736,
+      "evidence_path": "/workspace/results/issue_3_capacity.json"
+    },
+    "bronze": {
+      "evidence_path": "data/issue18-acceptance/bronze.json",
+      "trino_url": "http://trino:8080"
+    },
+    "silver": {
+      "evidence_path": "data/issue18-acceptance/silver.json"
+    },
+    "gold": {
+      "evidence_path": "data/issue18-acceptance/gold.json"
+    }
+  },
+  "measurement_source": "results/experiments.csv",
+  "metrics": {
+    "raw.verified_hours": "2",
+    "raw.compressed_bytes": "127131069",
+    "bronze.range_events": "314967",
+    "bronze.snapshot_events": "468586",
+    "silver.snapshot_events": "468585",
+    "gold.snapshot_rows": "30",
+    "gold.snapshot_events": "468585",
+    "curated.active_data_bytes": "320664564",
+    "bronze.events.active_data_bytes": "128652672",
+    "silver.events.active_data_bytes": "149386411",
+    "silver.conflicts.active_data_bytes": "0",
+    "silver.create_events.active_data_bytes": "766301",
+    "silver.delete_events.active_data_bytes": "288011",
+    "silver.fork_events.active_data_bytes": "96986",
+    "silver.issue_comment_events.active_data_bytes": "2470559",
+    "silver.issues_events.active_data_bytes": "2509816",
+    "silver.pull_request_events.active_data_bytes": "16306577",
+    "silver.pull_request_review_comment_events.active_data_bytes": "58796",
+    "silver.pull_request_review_events.active_data_bytes": "109684",
+    "silver.push_events.active_data_bytes": "19670060",
+    "silver.release_events.active_data_bytes": "80715",
+    "silver.watch_events.active_data_bytes": "265500",
+    "gold.event_volume_daily.active_data_bytes": "2476"
+  },
+  "verified": [
+    "Exactly one successful manifest row per requested hour, with matching archive size and SHA-256",
+    "Bronze batches, common/conflict and all typed Silver tables, and Gold reconciled through Trino",
+    "All 15 table active-data-byte measurements present; their sum equals curated.active_data_bytes",
+    "All previously recorded experiment rows preserved"
+  ],
+  "scope": "Raw and Bronze range metrics cover the requested two hours. Snapshot metrics include previously loaded sources. Active data bytes exclude historical snapshots and Iceberg metadata. No full 720-hour backfill or second complete rerun was performed in this acceptance check."
+}
