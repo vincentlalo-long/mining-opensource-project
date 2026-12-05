@@ -143,7 +143,7 @@ def sha256_file(path, chunk_bytes):
 
 def _matches_archive(row, path, source_url, chunk_bytes):
     if (row is None or row["status"] != "ok" or row["source_url"] != source_url
-            or row["local_path"] != path.as_posix()):
+            or Path(row["local_path"]).resolve() != path.resolve()):
         return False
     try:
         return (str(path.stat().st_size) == row["compressed_bytes"]
@@ -152,7 +152,12 @@ def _matches_archive(row, path, source_url, chunk_bytes):
         return False
 
 
-def _download_archive(source_url, path, chunk_bytes, timeout):
+def _check_archive_budget(size, max_bytes):
+    if max_bytes is not None and size > max_bytes:
+        raise ValueError(f"Raw archive exceeds the remaining configured budget of {max_bytes} bytes")
+
+
+def _download_archive(source_url, path, chunk_bytes, timeout, *, max_bytes=None):
     temporary = path.with_suffix(path.suffix + ".part")
     digest = hashlib.sha256()
     size = 0
@@ -160,11 +165,14 @@ def _download_archive(source_url, path, chunk_bytes, timeout):
         request = urllib.request.Request(source_url, headers={"User-Agent": "gh-ecosystem-ingest"})
         with urllib.request.urlopen(request, timeout=timeout) as response:
             expected = response.headers.get("Content-Length")
+            if expected is not None:
+                _check_archive_budget(int(expected), max_bytes)
             with temporary.open("wb") as stream:
                 while chunk := response.read(chunk_bytes):
+                    size += len(chunk)
+                    _check_archive_budget(size, max_bytes)
                     stream.write(chunk)
                     digest.update(chunk)
-                    size += len(chunk)
         if expected is not None and size != int(expected):
             raise IncompleteArchiveError(f"Incomplete archive download: expected {expected} bytes, got {size}")
         if not size:
@@ -190,7 +198,7 @@ def _is_transient(error):
                               IncompleteArchiveError))
 
 
-def acquire_sample(config, hour):
+def acquire_sample(config, hour, *, max_bytes=None):
     """Return a verified raw file, its manifest row, timing, and cache status."""
     inspected = config["inspection"]
     retry = config.get("ingestion", {})
@@ -209,6 +217,7 @@ def acquire_sample(config, hour):
         rows, legacy = _load_manifest(manifest)
         previous = rows.get(hour)
         if _matches_archive(previous, path, source_url, chunk_bytes):
+            _check_archive_budget(int(previous["compressed_bytes"]), max_bytes)
             if legacy:
                 write_csv(manifest, MANIFEST_COLUMNS, rows.values())
             return path, previous, None, True
@@ -224,7 +233,8 @@ def acquire_sample(config, hour):
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 started = time.perf_counter()
-                checksum, size = _download_archive(source_url, path, chunk_bytes, inspected["timeout_seconds"])
+                checksum, size = _download_archive(source_url, path, chunk_bytes, inspected["timeout_seconds"],
+                                                   max_bytes=max_bytes)
             except INGEST_ERRORS as error:
                 if attempt == attempts or not _is_transient(error):
                     row.update(status="failed", error=f"Attempt {attempt}: {type(error).__name__}: {error}")
