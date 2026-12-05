@@ -474,7 +474,7 @@
     {
       "name": "gold.repository_growth_daily",
       "owner": "C",
-      "grain": "One UTC date and repository; relative_growth=(today-yesterday)/yesterday, null when yesterday is zero; threshold remains a later serving decision.",
+      "grain": "One UTC date and repository; calendar-day previous count (0 when yesterday is absent), relative_growth=(today-yesterday)/yesterday (null when yesterday=0), and deterministic growth_rank per event_date ordered by (relative_growth IS NULL ASC, relative_growth DESC, event_count DESC, repo_id ASC); alert thresholds belong to serving queries.",
       "key": [
         "event_date",
         "repo_id"
@@ -486,7 +486,8 @@
       "metrics": [
         "event_count",
         "previous_day_event_count",
-        "relative_growth"
+        "relative_growth",
+        "growth_rank"
       ],
       "partition": [
         "event_date"
@@ -496,7 +497,7 @@
     {
       "name": "gold.issue_pr_relationships_daily",
       "owner": "C",
-      "grain": "One UTC date and repository; count distinct explicit same-repository issue/PR pairs in typed payloads; link parser and supported syntax require S2 review.",
+      "grain": "One UTC date and repository; count distinct explicit same-repository (pr_number, issue_number) pairs parsed from PullRequestEvent.body and PR-linked IssueCommentEvent.comment_body (excluding self-links, cross-repo owner/repo#N, URLs, #0, >18-digit tokens and hex colors), plus closing keyword subset, distinct linked PR/issue counts, and observed_issue_match_count against silver.issues_events.",
       "key": [
         "event_date",
         "repo_id"
@@ -506,7 +507,11 @@
         "repo_id"
       ],
       "metrics": [
-        "explicit_link_count"
+        "explicit_link_count",
+        "closing_link_count",
+        "linked_pr_count",
+        "linked_issue_count",
+        "observed_issue_match_count"
       ],
       "partition": [
         "event_date"
@@ -516,7 +521,7 @@
     {
       "name": "gold.community_development_daily",
       "owner": "C",
-      "grain": "One UTC date and repository; fraction of active actors first seen in the selected dataset on that date, not lifetime newcomers; null for an empty denominator.",
+      "grain": "One UTC date and repository; active_contributors, dataset-window new_contributors (first seen on event_date in loaded silver.events), returning_contributors, and new_contributor_share=new/active (null for an empty denominator).",
       "key": [
         "event_date",
         "repo_id"
@@ -526,6 +531,9 @@
         "repo_id"
       ],
       "metrics": [
+        "active_contributors",
+        "new_contributors",
+        "returning_contributors",
         "new_contributor_share"
       ],
       "partition": [

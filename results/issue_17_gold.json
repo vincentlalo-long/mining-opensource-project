@@ -1,0 +1,81 @@
+{
+  "status": "success",
+  "run_id": "b699a8f5-7c2c-43b3-a6b2-267e6c3b9027",
+  "recorded_at": "2026-12-05T16:15:45.307371Z",
+  "zone": "gold",
+  "metric": "event_volume_daily",
+  "source_table": "gh_ecosystem.silver.events",
+  "table": "gh_ecosystem.gold.event_volume_daily",
+  "tables": {
+    "event_volume_daily": "gh_ecosystem.gold.event_volume_daily",
+    "community_development_daily": "gh_ecosystem.gold.community_development_daily",
+    "issue_pr_relationships_daily": "gh_ecosystem.gold.issue_pr_relationships_daily",
+    "repository_growth_daily": "gh_ecosystem.gold.repository_growth_daily"
+  },
+  "community_tables": {
+    "community_development_daily": {
+      "table": "gh_ecosystem.gold.community_development_daily",
+      "row_count": 158734,
+      "partitions": {
+        "2024-01-02": 68539,
+        "2024-01-01": 90195
+      },
+      "partition_fields": [
+        "event_date"
+      ],
+      "data_files": [
+        "s3://gold/community_development_daily/data/event_date=2024-01-02/00000-92-521356a7-1de7-4c02-976d-f32a2c5ccded-0-00002.parquet",
+        "s3://gold/community_development_daily/data/event_date=2024-01-01/00000-92-521356a7-1de7-4c02-976d-f32a2c5ccded-0-00001.parquet"
+      ],
+      "trino_row_count": 158734
+    },
+    "issue_pr_relationships_daily": {
+      "table": "gh_ecosystem.gold.issue_pr_relationships_daily",
+      "row_count": 4713,
+      "partitions": {
+        "2024-01-02": 1125,
+        "2024-01-01": 3588
+      },
+      "partition_fields": [
+        "event_date"
+      ],
+      "data_files": [
+        "s3://gold/issue_pr_relationships_daily/data/event_date=2024-01-02/00000-102-01400eb0-53ad-4496-83d9-f1a2443ea203-0-00002.parquet",
+        "s3://gold/issue_pr_relationships_daily/data/event_date=2024-01-01/00000-102-01400eb0-53ad-4496-83d9-f1a2443ea203-0-00001.parquet"
+      ],
+      "trino_row_count": 4713
+    },
+    "repository_growth_daily": {
+      "table": "gh_ecosystem.gold.repository_growth_daily",
+      "row_count": 158734,
+      "partitions": {
+        "2024-01-02": 68539,
+        "2024-01-01": 90195
+      },
+      "partition_fields": [
+        "event_date"
+      ],
+      "data_files": [
+        "s3://gold/repository_growth_daily/data/event_date=2024-01-02/00000-112-f8353224-fc55-43c1-9664-ece4ef338df2-0-00002.parquet",
+        "s3://gold/repository_growth_daily/data/event_date=2024-01-01/00000-112-f8353224-fc55-43c1-9664-ece4ef338df2-0-00001.parquet"
+      ],
+      "trino_row_count": 158734
+    }
+  },
+  "total_metric_rows": 30,
+  "total_event_count": 468585,
+  "partitions": {
+    "2024-01-02": 15,
+    "2024-01-01": 15
+  },
+  "partition_fields": [
+    "event_date"
+  ],
+  "data_files": [
+    "s3://gold/event_volume_daily/data/event_date=2024-01-02/00000-80-fe355794-649c-4a72-b268-c431afe4c561-0-00002.parquet",
+    "s3://gold/event_volume_daily/data/event_date=2024-01-01/00000-80-fe355794-649c-4a72-b268-c431afe4c561-0-00001.parquet"
+  ],
+  "trino_row_count": 30,
+  "trino_event_count": 468585,
+  "config": "config/local.yml"
+}

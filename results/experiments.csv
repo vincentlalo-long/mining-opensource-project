@@ -771,3 +771,90 @@ ISSUE-18,4dcbac61-5a4d-45c0-ad48-881c1322a12d,2026-12-05T09:49:30.152756Z,data/i
 ISSUE-18,4dcbac61-5a4d-45c0-ad48-881c1322a12d,2026-12-05T09:49:30.152756Z,data/issue18-acceptance/config.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.release_events.active_data_bytes,80715,bytes
 ISSUE-18,4dcbac61-5a4d-45c0-ad48-881c1322a12d,2026-12-05T09:49:30.152756Z,data/issue18-acceptance/config.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.watch_events.active_data_bytes,265500,bytes
 ISSUE-18,4dcbac61-5a4d-45c0-ad48-881c1322a12d,2026-12-05T09:49:30.152756Z,data/issue18-acceptance/config.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,gold.event_volume_daily.active_data_bytes,2476,bytes
+ISSUE-13,ed6dea7d-98c5-4620-8ad7-4f843be9b4c3,2026-12-05T14:13:18.515742Z,config/local.yml,https://data.gharchive.org/2024-01-01-0.json.gz,bronze.raw_event_count,153619,events
+ISSUE-13,ed6dea7d-98c5-4620-8ad7-4f843be9b4c3,2026-12-05T14:13:18.515742Z,config/local.yml,https://data.gharchive.org/2024-01-01-0.json.gz,bronze.table_event_count,153619,events
+ISSUE-13,ed6dea7d-98c5-4620-8ad7-4f843be9b4c3,2026-12-05T14:13:18.515742Z,config/local.yml,https://data.gharchive.org/2024-01-01-0.json.gz,bronze.trino_event_count,153619,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.bronze_records_read,153619,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.events_count,153619,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.push_events_count,110370,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.duplicates_removed,0,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.conflicts_detected,0,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.create_events_count,12107,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.delete_events_count,3408,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.fork_events_count,635,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.issue_comment_events_count,7161,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.issues_events_count,3964,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.pull_request_events_count,9613,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.pull_request_review_comment_events_count,276,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.pull_request_review_events_count,1108,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.release_events_count,858,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.watch_events_count,3400,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.trino_events_count,153619,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.trino_push_events_count,110370,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.trino_conflicts_count,0,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.trino_create_events_count,12107,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.trino_delete_events_count,3408,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.trino_fork_events_count,635,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.trino_issue_comment_events_count,7161,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.trino_issues_events_count,3964,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.trino_pull_request_events_count,9613,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.trino_pull_request_review_comment_events_count,276,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.trino_pull_request_review_events_count,1108,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.trino_release_events_count,858,events
+ISSUE-15,70c3915f-7112-4d67-b3e1-20a498eaf4d9,2026-12-05T14:14:17.492865Z,config/local.yml,gh_ecosystem.bronze.events,silver.trino_watch_events_count,3400,events
+ISSUE-17,0f47d02e-ca02-4c14-a5fa-2d7677ca41a1,2026-12-05T14:15:26.257789Z,config/local.yml,gh_ecosystem.silver.events,gold.metric_row_count,15,rows
+ISSUE-17,0f47d02e-ca02-4c14-a5fa-2d7677ca41a1,2026-12-05T14:15:26.257789Z,config/local.yml,gh_ecosystem.silver.events,gold.event_count,153619,events
+ISSUE-17,0f47d02e-ca02-4c14-a5fa-2d7677ca41a1,2026-12-05T14:15:26.257789Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_row_count,15,rows
+ISSUE-17,0f47d02e-ca02-4c14-a5fa-2d7677ca41a1,2026-12-05T14:15:26.257789Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_event_count,153619,events
+ISSUE-17,0f47d02e-ca02-4c14-a5fa-2d7677ca41a1,2026-12-05T14:15:26.257789Z,config/local.yml,gh_ecosystem.silver.events,gold.community_development_daily_row_count,59125,rows
+ISSUE-17,0f47d02e-ca02-4c14-a5fa-2d7677ca41a1,2026-12-05T14:15:26.257789Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_community_development_daily_row_count,59125,rows
+ISSUE-17,0f47d02e-ca02-4c14-a5fa-2d7677ca41a1,2026-12-05T14:15:26.257789Z,config/local.yml,gh_ecosystem.silver.events,gold.issue_pr_relationships_daily_row_count,1738,rows
+ISSUE-17,0f47d02e-ca02-4c14-a5fa-2d7677ca41a1,2026-12-05T14:15:26.257789Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_issue_pr_relationships_daily_row_count,1738,rows
+ISSUE-17,0f47d02e-ca02-4c14-a5fa-2d7677ca41a1,2026-12-05T14:15:26.257789Z,config/local.yml,gh_ecosystem.silver.events,gold.repository_growth_daily_row_count,59125,rows
+ISSUE-17,0f47d02e-ca02-4c14-a5fa-2d7677ca41a1,2026-12-05T14:15:26.257789Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_repository_growth_daily_row_count,59125,rows
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,raw.verified_hours,2,hours
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,raw.compressed_bytes,127131069,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,bronze.range_events,314967,events
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,bronze.snapshot_events,468586,events
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.snapshot_events,468585,events
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,gold.snapshot_rows,30,rows
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,gold.snapshot_events,468585,events
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,curated.active_data_bytes,321758092,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,bronze.events.active_data_bytes,128652672,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.events.active_data_bytes,149386411,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.conflicts.active_data_bytes,0,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.create_events.active_data_bytes,766301,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.delete_events.active_data_bytes,288011,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.fork_events.active_data_bytes,96986,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.issue_comment_events.active_data_bytes,2470559,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.issues_events.active_data_bytes,2509816,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.pull_request_events.active_data_bytes,16306577,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.pull_request_review_comment_events.active_data_bytes,58796,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.pull_request_review_events.active_data_bytes,109684,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.push_events.active_data_bytes,19670060,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.release_events.active_data_bytes,80715,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,silver.watch_events.active_data_bytes,265500,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,gold.event_volume_daily.active_data_bytes,2476,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,gold.community_development_daily.active_data_bytes,426371,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,gold.issue_pr_relationships_daily.active_data_bytes,29387,bytes
+ISSUE-18,10e51f00-8d7f-46a3-a838-48b8b98abf09,2026-12-05T14:32:31.771914Z,config/contract-cluster.example.yml,https://data.gharchive.org/2024-01-01-23.json.gz .. https://data.gharchive.org/2024-01-02-0.json.gz,gold.repository_growth_daily.active_data_bytes,637770,bytes
+ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,gold.metric_row_count,30,rows
+ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,gold.event_count,468585,events
+ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,gold.trino_row_count,30,rows
+ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,gold.trino_event_count,468585,events
+ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,gold.community_development_daily_row_count,158734,rows
+ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,gold.trino_community_development_daily_row_count,158734,rows
+ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,gold.issue_pr_relationships_daily_row_count,4713,rows
+ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,gold.trino_issue_pr_relationships_daily_row_count,4713,rows
+ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,gold.repository_growth_daily_row_count,158734,rows
+ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,gold.trino_repository_growth_daily_row_count,158734,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.metric_row_count,30,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.event_count,468585,events
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_row_count,30,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_event_count,468585,events
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.community_development_daily_row_count,158734,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_community_development_daily_row_count,158734,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.issue_pr_relationships_daily_row_count,4713,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_issue_pr_relationships_daily_row_count,4713,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.repository_growth_daily_row_count,158734,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_repository_growth_daily_row_count,158734,rows

@@ -219,3 +219,36 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(len([key for key in metrics if key.endswith(".active_data_bytes")]), 16)
             for table in silver_tables.values():
                 self.assertIn(table.removeprefix("catalog.") + ".active_data_bytes", metrics)
+
+    def test_records_all_gold_tables_when_gold_tables_dict_is_present(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = ROOT / "config/contract-local.example.yml"
+            config = load_config(config_path)
+            csv_path = Path(directory) / "experiments.csv"
+            config["inspection"]["experiments_path"] = str(csv_path)
+            rows = [{"source_url": "start", "compressed_bytes": "4"}]
+            gold_tables = {
+                "event_volume_daily": "catalog.gold.event_volume_daily",
+                "community_development_daily": "catalog.gold.community_development_daily",
+                "issue_pr_relationships_daily": "catalog.gold.issue_pr_relationships_daily",
+                "repository_growth_daily": "catalog.gold.repository_growth_daily",
+            }
+            results = {
+                "bronze": {"table": "catalog.bronze.events", "total_events": 10, "trino_count": 10},
+                "silver": {"tables": {"events": "catalog.silver.events"}, "trino_events_count": 10},
+                "gold": {
+                    "table": "catalog.gold.event_volume_daily",
+                    "tables": gold_tables,
+                    "trino_row_count": 2,
+                    "trino_event_count": 10,
+                },
+            }
+            # 1 bronze + 1 silver + 4 gold = 6 tables
+            sizes = [10, 20, 30, 40, 50, 60]
+            with patch("gh_ecosystem.spark_submit.trino_query", side_effect=[[[str(size)]] for size in sizes]):
+                record_run(config, config_path, rows, results)
+            recorded = read_csv(csv_path, EXPERIMENT_COLUMNS)
+            metrics = {row["metric"]: row["value"] for row in recorded}
+            self.assertEqual(metrics["curated.active_data_bytes"], str(sum(sizes)))
+            for table in gold_tables.values():
+                self.assertIn(table.removeprefix("catalog.") + ".active_data_bytes", metrics)
