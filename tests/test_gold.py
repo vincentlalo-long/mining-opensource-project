@@ -320,7 +320,9 @@ class GoldSparkTests(unittest.TestCase):
         self.seed_typed_silver(
             pr_rows=[
                 ("e2", "PullRequestEvent", 2, 10, None, d1, "opened", 100, 5,
-                 "Fixes #1, see #2, Fixes\u00a0#4, caféfixes #6, ignore #5, #0, #aabbcc, org/repo#9, https://x.test/a#7",
+                 "Fixes #1, see #2, Fixes\u00a0#4, caféfixes #6, See #123456, "
+                 "See acme/fixes#42, body { color: #654321; background: #333; }, "
+                 "ignore #5, #0, #aabbcc, org/repo#9, https://x.test/a#7",
                  False, "main", "feat"),
             ],
             comment_rows=[

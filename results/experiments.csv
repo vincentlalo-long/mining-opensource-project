@@ -848,3 +848,13 @@ ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config
 ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,gold.trino_issue_pr_relationships_daily_row_count,4713,rows
 ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,gold.repository_growth_daily_row_count,158734,rows
 ISSUE-17,d3a5b100-e06f-4463-8073-9d579356c5a3,2026-12-05T14:34:25.661730Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,gold.trino_repository_growth_daily_row_count,158734,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.metric_row_count,30,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.event_count,468585,events
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_row_count,30,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_event_count,468585,events
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.community_development_daily_row_count,158734,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_community_development_daily_row_count,158734,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.issue_pr_relationships_daily_row_count,4713,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_issue_pr_relationships_daily_row_count,4713,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.repository_growth_daily_row_count,158734,rows
+ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_repository_growth_daily_row_count,158734,rows

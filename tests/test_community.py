@@ -41,6 +41,20 @@ class CommunityUnitTests(unittest.TestCase):
         self.assertEqual(extract_issue_references("Fixes\u00a0#12", pr_number=99), [(12, False)])
         self.assertEqual(extract_issue_references("caféfixes #12", pr_number=99), [(12, True)])
 
+    def test_extract_issue_references_rejects_cross_repo_closing_and_css_colors(self):
+        self.assertEqual(extract_issue_references("See acme/fixes#42", pr_number=7), [])
+        self.assertEqual(extract_issue_references("See acme/closes#42 and Fixes #42", pr_number=7), [(42, True)])
+        self.assertEqual(
+            extract_issue_references(
+                'body { color: #123456; background-color: #333; --primary-color: #654321; fill: #12345678; } '
+                '{"color": "#234567"} <font color="#345678">',
+                pr_number=7,
+            ),
+            [],
+        )
+        self.assertEqual(extract_issue_references("See #123456", pr_number=7), [(123456, False)])
+        self.assertEqual(extract_issue_references("Fix button color in #123456", pr_number=7), [(123456, False)])
+
     def test_issue_pr_relationships_dedup_comments_and_observed_matches(self):
         pr_events = [
             {"created_at": "2024-01-01T01:00:00Z", "repo_id": 10, "pull_request_number": 5, "body": "See #1 and #2"},

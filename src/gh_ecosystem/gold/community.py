@@ -16,12 +16,19 @@ COMMUNITY_TABLE_NAMES = (
 )
 
 # Shared regex constants using explicit ASCII classes so Python re and Spark Java Pattern match identically.
+CSS_COLOR_PATTERN = (
+    r"(?i)(?<![A-Za-z0-9_])"
+    r"(?:[A-Za-z0-9_-]*color|background|fill|stroke)"
+    r'["\']?[ \t]*[:=][ \t]*["\']?'
+    r"#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![A-Za-z0-9_])"
+)
 ISSUE_REF_PATTERN = r"(?<![A-Za-z0-9_./:-])#([1-9][0-9]{0,17})(?![A-Za-z0-9_])"
 CLOSING_REF_PATTERN = (
-    r"(?i)(?<![A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
-    r"[ \t\r\n]*:?[ \t\r\n]*#([1-9][0-9]{0,17})(?![A-Za-z0-9_])"
+    r"(?i)(?<![A-Za-z0-9_./:-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
+    r"(?:[ \t\r\n]+|[ \t\r\n]*:[ \t\r\n]*)#([1-9][0-9]{0,17})(?![A-Za-z0-9_])"
 )
 
+_CSS_COLOR_RE = re.compile(CSS_COLOR_PATTERN, re.ASCII)
 _ISSUE_REF_RE = re.compile(ISSUE_REF_PATTERN, re.ASCII)
 _CLOSING_REF_RE = re.compile(CLOSING_REF_PATTERN, re.ASCII)
 
@@ -47,8 +54,9 @@ def extract_issue_references(text, *, pr_number):
     """Extract sorted (issue_number, is_closing) pairs from same-repo #N tokens."""
     if not isinstance(text, str) or not text:
         return []
-    closing = {int(match) for match in _CLOSING_REF_RE.findall(text)} - {pr_number}
-    general = {int(match) for match in _ISSUE_REF_RE.findall(text)} - {pr_number}
+    cleaned = _CSS_COLOR_RE.sub(" ", text)
+    closing = {int(match) for match in _CLOSING_REF_RE.findall(cleaned)} - {pr_number}
+    general = {int(match) for match in _ISSUE_REF_RE.findall(cleaned)} - {pr_number}
     all_refs = general | closing
     return [(issue_number, issue_number in closing) for issue_number in sorted(all_refs)]
 
@@ -275,12 +283,17 @@ def _build_issue_pr_relationships_df(pr_df, comment_df, issues_df):
         F.col("issue_number").cast("bigint").alias("pr_number"),
         F.coalesce(F.col("comment_body"), F.lit("")).alias("text"),
     )
-    mentions = pr_texts.unionByName(comment_texts).where(F.length("text") > 0).select(
-        "event_date",
-        "repo_id",
-        "pr_number",
-        F.regexp_extract_all(F.col("text"), F.lit(ISSUE_REF_PATTERN), F.lit(1)).alias("general_refs"),
-        F.regexp_extract_all(F.col("text"), F.lit(CLOSING_REF_PATTERN), F.lit(1)).alias("closing_refs"),
+    mentions = (
+        pr_texts.unionByName(comment_texts)
+        .where(F.length("text") > 0)
+        .withColumn("text", F.regexp_replace(F.col("text"), F.lit(CSS_COLOR_PATTERN), F.lit(" ")))
+        .select(
+            "event_date",
+            "repo_id",
+            "pr_number",
+            F.regexp_extract_all(F.col("text"), F.lit(ISSUE_REF_PATTERN), F.lit(1)).alias("general_refs"),
+            F.regexp_extract_all(F.col("text"), F.lit(CLOSING_REF_PATTERN), F.lit(1)).alias("closing_refs"),
+        )
     )
     links = (
         mentions.select(
