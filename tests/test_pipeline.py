@@ -10,13 +10,43 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, MANIFEST_COLUMNS, load_config, read_csv, write_csv
-from gh_ecosystem.pipeline import build_range, ingest_range, range_hours, record_run, stage_raw
+from gh_ecosystem.pipeline import build_range, ingest_range, matches_minio, range_hours, record_run, stage_raw
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class PipelineTests(unittest.TestCase):
+    def test_minio_stat_accepts_json_lines_and_rejects_invalid_shapes(self):
+        row = {"compressed_bytes": "3", "sha256": "abc"}
+        stat = json.dumps({"size": 3, "metadata": {"X-Amz-Meta-Sha256": "abc"}})
+        for output in (stat, 'warning: retry\n{"status":"info"}\n' + stat + '\n'):
+            with self.subTest(output=output):
+                self.assertTrue(matches_minio(subprocess.CompletedProcess([], 0, output.encode()), row))
+        for output in ('warning only', '{}', '[]', 'null', '{"size":3,"metadata":[]}',
+                       stat.replace('abc', 'wrong'), stat.replace('"size": 3', '"size": 4')):
+            with self.subTest(output=output):
+                self.assertFalse(matches_minio(subprocess.CompletedProcess([], 0, output.encode()), row))
+
+    def test_local_manifest_outside_checkout(self):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as checkout:
+            config_path = ROOT / "config/contract-local.example.yml"
+            config = load_config(config_path)
+            config["inspection"]["manifest_path"] = str(Path(directory) / "manifest.csv")
+            rows = [{"hour": "2024-01-01-0", "status": "ok"}]
+
+            def submit(settings, path, job):
+                if job == "bronze":
+                    manifest = Path(checkout) / settings["inspection"]["manifest_path"]
+                    self.assertTrue(manifest.is_relative_to(Path(checkout)))
+                    self.assertEqual(read_csv(manifest, MANIFEST_COLUMNS)[0]["hour"], rows[0]["hour"])
+                return {"total_events": 1}
+
+            with patch("gh_ecosystem.spark_submit.ROOT", Path(checkout)), \
+                    patch("gh_ecosystem.pipeline.submit_job", side_effect=submit):
+                self.assertEqual(build_range(config, config_path, rows)["bronze"]["total_events"], 1)
+            self.assertEqual(list((Path(checkout) / "data/runtime").iterdir()), [])
+
     def test_one_hour(self):
         hours = range_hours("2024-01-01-0", "2024-01-01-0")
         self.assertEqual(hours, ["2024-01-01-0"])
@@ -95,7 +125,7 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(batches, [expected[:1], expected[1:]] * 2)
             self.assertEqual(first["bronze"]["total_events"], 3)
             self.assertEqual(first, second)
-            self.assertEqual(list(Path(directory).iterdir()), [manifest])
+            self.assertEqual(list((Path(directory) / "data/runtime").iterdir()), [])
 
     def test_failed_silver_skips_gold(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -149,7 +179,7 @@ class PipelineTests(unittest.TestCase):
                 ingest_range(config, hours[:1])
             with patch("urllib.request.urlopen", return_value=archive()) as download, redirect_stdout(io.StringIO()):
                 with self.assertRaisesRegex(RuntimeError, "2024-01-01-1.*remaining configured budget"):
-                    ingest_range(config, hours)
+                    ingest_range(config, hours[1:])
             download.assert_called_once()
             rows = read_csv(manifest, MANIFEST_COLUMNS)
             self.assertEqual([row["status"] for row in rows], ["ok", "failed"])
@@ -163,12 +193,17 @@ class PipelineTests(unittest.TestCase):
             csv_path = Path(directory) / "experiments.csv"
             config["inspection"]["experiments_path"] = str(csv_path)
             rows = [{"source_url": "start", "compressed_bytes": "4"}, {"source_url": "end", "compressed_bytes": "6"}]
+            contract = json.loads((ROOT / "src/gh_ecosystem/event_contract_v1.json").read_text())
+            silver_tables = {table["name"].split(".")[1]: "catalog." + table["name"]
+                             for table in contract["silver"] if "payload_columns" in table}
+            silver_tables.update(events="catalog.silver.events", conflicts="catalog.silver.conflicts")
             results = {
                 "bronze": {"table": "catalog.bronze.events", "total_events": 10, "trino_count": 12},
-                "silver": {"tables": {"events": "catalog.silver.events"}, "trino_events_count": 11},
+                "silver": {"tables": silver_tables, "trino_events_count": 11},
                 "gold": {"table": "catalog.gold.event_volume_daily", "trino_row_count": 2, "trino_event_count": 11},
             }
-            with patch("gh_ecosystem.spark_submit.trino_query", side_effect=[[["90"]], [["80"]], [["5"]]] * 2) as query:
+            sizes = list(range(1, len(silver_tables) + 3))
+            with patch("gh_ecosystem.spark_submit.trino_query", side_effect=[[[str(size)]] for size in sizes] * 2) as query:
                 record_run(config, config_path, rows, results)
                 first = read_csv(csv_path, EXPERIMENT_COLUMNS)
                 record_run(config, config_path, rows, results)
@@ -179,4 +214,8 @@ class PipelineTests(unittest.TestCase):
             metrics = {row["metric"]: row["value"] for row in first}
             self.assertEqual(metrics["raw.verified_hours"], "2")
             self.assertEqual(metrics["raw.compressed_bytes"], "10")
-            self.assertEqual(metrics["curated.active_data_bytes"], "175")
+            self.assertEqual(len(sizes), 15)
+            self.assertEqual(metrics["curated.active_data_bytes"], str(sum(sizes)))
+            self.assertEqual(len([key for key in metrics if key.endswith(".active_data_bytes")]), 16)
+            for table in silver_tables.values():
+                self.assertIn(table.removeprefix("catalog.") + ".active_data_bytes", metrics)

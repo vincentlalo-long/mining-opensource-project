@@ -33,14 +33,20 @@ def ingest_range(config, hours):
     remaining = config["capacity"]["raw_budget_bytes"]
     if type(remaining) is not int or remaining <= 0:
         raise ValueError("capacity.raw_budget_bytes must be a positive integer")
+    raw_dir = Path(config["storage"]["raw_dir"])
+    cached_sizes = {path.name: path.stat().st_size for path in raw_dir.glob("*.json.gz")}
+    remaining -= sum(cached_sizes.values())
+    if remaining < 0:
+        raise ValueError(f"Raw cache already exceeds capacity.raw_budget_bytes; free space in {raw_dir}")
     rows = []
     for hour in hours:
         try:
-            _, row, _, cached = acquire_sample(config, hour, max_bytes=remaining)
+            available = remaining + cached_sizes.get(f"{hour}.json.gz", 0)
+            _, row, _, cached = acquire_sample(config, hour, max_bytes=available)
         except INGEST_ERRORS as error:
             raise RuntimeError(f"Ingest failed for {hour}: {error}") from error
         print(f"Ingest {hour}: {'reused verified archive' if cached else 'downloaded'}", flush=True)
-        remaining -= int(row["compressed_bytes"])
+        remaining = available - int(row["compressed_bytes"])
         rows.append(row)
     return rows
 
@@ -86,9 +92,17 @@ def upload_minio(config, target, row):
 def matches_minio(result, row):
     if result.returncode:
         return False
-    found = json.loads(result.stdout)
-    metadata = {key.lower(): value for key, value in found.get("metadata", {}).items()}
-    return found["size"] == int(row["compressed_bytes"]) and metadata.get("x-amz-meta-sha256") == row["sha256"]
+    for line in result.stdout.splitlines():
+        try:
+            found = json.loads(line)
+        except (ValueError, UnicodeError):
+            continue
+        if not isinstance(found, dict) or "size" not in found or not isinstance(found.get("metadata"), dict):
+            continue
+        metadata = {key.lower(): value for key, value in found["metadata"].items()}
+        if found["size"] == int(row["compressed_bytes"]) and metadata.get("x-amz-meta-sha256") == row["sha256"]:
+            return True
+    return False
 
 
 def stage_raw(config, rows):
@@ -137,10 +151,12 @@ def build_range(config, config_path, rows):
             raise RuntimeError(f"{job.title()} failed for {scope}: {error}") from error
 
     range_events = 0
-    with tempfile.TemporaryDirectory(prefix="pipeline-", dir=manifest.parent) as directory:
+    local = config["spark"]["master"].startswith("local")
+    temporary_parent = spark_submit.ROOT / "data/runtime" if local else manifest.parent
+    temporary_parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="pipeline-", dir=temporary_parent) as directory:
         scoped_manifest = Path(directory) / manifest.name
         scoped_config = copy.deepcopy(config)
-        local = config["spark"]["master"].startswith("local")
         if local:
             # The local Spark container mounts the checkout at /workspace.
             Path(directory).chmod(0o755)
