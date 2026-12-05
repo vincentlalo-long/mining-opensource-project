@@ -1,0 +1,73 @@
+{
+  "status": "success",
+  "run_id": "0f47d02e-ca02-4c14-a5fa-2d7677ca41a1",
+  "recorded_at": "2026-12-05T14:15:26.257789Z",
+  "zone": "gold",
+  "metric": "event_volume_daily",
+  "source_table": "gh_ecosystem.silver.events",
+  "table": "gh_ecosystem.gold.event_volume_daily",
+  "tables": {
+    "event_volume_daily": "gh_ecosystem.gold.event_volume_daily",
+    "community_development_daily": "gh_ecosystem.gold.community_development_daily",
+    "issue_pr_relationships_daily": "gh_ecosystem.gold.issue_pr_relationships_daily",
+    "repository_growth_daily": "gh_ecosystem.gold.repository_growth_daily"
+  },
+  "community_tables": {
+    "community_development_daily": {
+      "table": "gh_ecosystem.gold.community_development_daily",
+      "row_count": 59125,
+      "partitions": {
+        "2024-01-01": 59125
+      },
+      "partition_fields": [
+        "event_date"
+      ],
+      "data_files": [
+        "s3://gold/community_development_daily/data/event_date=2024-01-01/00000-87-ee001d66-a4fd-470c-9edf-bf33a35df0a6-0-00001.parquet"
+      ],
+      "trino_row_count": 59125
+    },
+    "issue_pr_relationships_daily": {
+      "table": "gh_ecosystem.gold.issue_pr_relationships_daily",
+      "row_count": 1738,
+      "partitions": {
+        "2024-01-01": 1738
+      },
+      "partition_fields": [
+        "event_date"
+      ],
+      "data_files": [
+        "s3://gold/issue_pr_relationships_daily/data/event_date=2024-01-01/00000-97-0676ee2d-7090-471a-8d36-28608a634d97-0-00001.parquet"
+      ],
+      "trino_row_count": 1738
+    },
+    "repository_growth_daily": {
+      "table": "gh_ecosystem.gold.repository_growth_daily",
+      "row_count": 59125,
+      "partitions": {
+        "2024-01-01": 59125
+      },
+      "partition_fields": [
+        "event_date"
+      ],
+      "data_files": [
+        "s3://gold/repository_growth_daily/data/event_date=2024-01-01/00000-107-bafdcf71-17f2-4cc8-bacf-1e13dbe559b5-0-00001.parquet"
+      ],
+      "trino_row_count": 59125
+    }
+  },
+  "total_metric_rows": 15,
+  "total_event_count": 153619,
+  "partitions": {
+    "2024-01-01": 15
+  },
+  "partition_fields": [
+    "event_date"
+  ],
+  "data_files": [
+    "s3://gold/event_volume_daily/data/event_date=2024-01-01/00000-75-bf986f7c-3898-4086-a08e-2844158b0bbb-0-00001.parquet"
+  ],
+  "trino_row_count": 15,
+  "trino_event_count": 153619,
+  "config": "config/local.yml"
+}
