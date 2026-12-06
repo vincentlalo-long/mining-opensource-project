@@ -321,7 +321,9 @@ class GoldSparkTests(unittest.TestCase):
             pr_rows=[
                 ("e2", "PullRequestEvent", 2, 10, None, d1, "opened", 100, 5,
                  "Fixes #1, see #2, Fixes\u00a0#4, caféfixes #6, See #123456, "
-                 "See acme/fixes#42, body { color: #654321; background: #333; }, "
+                 "See acme/fixes#42, body { color:\n #654321; border: 1px solid #234567; "
+                 "box-shadow: 0 2px 4px #345678, 0 0 1px #456789; "
+                 "background: linear-gradient(90deg, #111, #222222); /* see #789 */ }, "
                  "ignore #5, #0, #aabbcc, org/repo#9, https://x.test/a#7",
                  False, "main", "feat"),
             ],

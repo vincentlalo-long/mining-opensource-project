@@ -16,11 +16,34 @@ COMMUNITY_TABLE_NAMES = (
 )
 
 # Shared regex constants using explicit ASCII classes so Python re and Spark Java Pattern match identically.
+_CSS_HEX_COLOR = r"#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![A-Za-z0-9_])"
+_CSS_VALUE_SEP = r"[ \t\r\n,()/]+"
+_CSS_NEXT_SEP = r"[ \t,()/][ \t\r\n,()/]*"
+_CSS_VALUE_TOKEN = (
+    r"(?:"
+    r"-?[0-9]+(?:\.[0-9]+)?(?:px|em|rem|%|vh|vw|vmin|vmax|pt|pc|cm|mm|in|ch|ex|deg|rad|grad|turn|fr)?"
+    r"|url\([^;{}\r\n) \t#]{1,80}\)"
+    r"|var\(--[A-Za-z0-9_-]{1,40}\)"
+    r"|solid|dashed|dotted|double|groove|ridge|inset|outset|none|hidden"
+    r"|thin|medium|thick|auto|transparent|currentcolor|inherit|initial|unset"
+    r"|no-repeat|repeat(?:-[xy])?|fixed|scroll|local|center|top|bottom|left|right"
+    r"|to|at|circle|ellipse|closest-side|farthest-side|closest-corner|farthest-corner"
+    r"|cover|contain|underline|overline|line-through|wavy"
+    r"|(?:repeating-)?(?:linear|radial|conic)-gradient|drop-shadow"
+    r"|black|white|red|green|blue|gray|grey|silver|maroon|purple|fuchsia|lime|olive|yellow|navy|teal|aqua|orange"
+    r")"
+)
 CSS_COLOR_PATTERN = (
     r"(?i)(?<![A-Za-z0-9_])"
-    r"(?:[A-Za-z0-9_-]*color|background|fill|stroke)"
-    r'["\']?[ \t]*[:=][ \t]*["\']?'
-    r"#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![A-Za-z0-9_])"
+    r"(?:"
+    r"[A-Za-z0-9_-]{0,40}color"
+    r"|background(?:-[A-Za-z-]{1,30})?"
+    r"|border(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?"
+    r"|outline|box-shadow|text-shadow|text-decoration|column-rule|filter|fill|stroke"
+    r")"
+    r'["\']?[ \t\r\n]*[:=][ \t\r\n]*'
+    rf'(?:{_CSS_VALUE_TOKEN}{_CSS_VALUE_SEP}){{0,8}}["\']?{_CSS_HEX_COLOR}["\']?'
+    rf'(?:{_CSS_NEXT_SEP}(?:{_CSS_VALUE_TOKEN}{_CSS_VALUE_SEP}){{0,8}}["\']?{_CSS_HEX_COLOR}["\']?){{0,7}}'
 )
 ISSUE_REF_PATTERN = r"(?<![A-Za-z0-9_./:-])#([1-9][0-9]{0,17})(?![A-Za-z0-9_])"
 CLOSING_REF_PATTERN = (

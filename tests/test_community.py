@@ -52,6 +52,32 @@ class CommunityUnitTests(unittest.TestCase):
             ),
             [],
         )
+        self.assertEqual(extract_issue_references("body { color:\n #123456; }", pr_number=7), [])
+        self.assertEqual(extract_issue_references("body { border: 1px solid #123456; }", pr_number=7), [])
+        self.assertEqual(
+            extract_issue_references(
+                "body {\n"
+                "  border-top: 2px dashed #654321;\n"
+                "  outline: 1px dotted #111;\n"
+                "  box-shadow: 0 2px 4px #123456, 0 0 1px #654321;\n"
+                "  background: linear-gradient(90deg, #111 0%, #222222 100%);\n"
+                "  text-shadow: 1px 1px 2px #333333;\n"
+                "  filter: drop-shadow(0 2px 4px #444444);\n"
+                "}",
+                pr_number=7,
+            ),
+            [],
+        )
+        self.assertEqual(
+            extract_issue_references("body { color: #123456; /* see #789 */ }", pr_number=7),
+            [(789, False)],
+        )
+        self.assertEqual(
+            extract_issue_references("body { border: 1px solid #123456 /* see #789 */; }", pr_number=7),
+            [(789, False)],
+        )
+        self.assertEqual(extract_issue_references("color: #123456\n#789", pr_number=7), [(789, False)])
+        self.assertEqual(extract_issue_references("Fix border: see #123456", pr_number=7), [(123456, False)])
         self.assertEqual(extract_issue_references("See #123456", pr_number=7), [(123456, False)])
         self.assertEqual(extract_issue_references("Fix button color in #123456", pr_number=7), [(123456, False)])
 
