@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import errno
 import hashlib
 import io
 import math
@@ -23,6 +24,7 @@ from gh_ecosystem.spark_submit import host_path
 
 
 EXPERIMENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", re.ASCII)
+WINDOWS_LOCK_RETRY_SECONDS = 0.02
 
 
 @dataclass(frozen=True)
@@ -139,6 +141,21 @@ def _open_lock_stream(lock_path):
     return os.fdopen(os.open(lock_path, flags, 0o600), "a+b")
 
 
+def _retry_nonblocking_lock(locking, fd, *, mode, sleep=time.sleep, max_attempts=None):
+    attempts = 0
+    while True:
+        try:
+            locking(fd, mode, 1)
+            return
+        except OSError as error:
+            if error.errno not in (errno.EACCES, errno.EDEADLK):
+                raise
+            attempts += 1
+            if max_attempts is not None and attempts >= max_attempts:
+                raise
+            sleep(WINDOWS_LOCK_RETRY_SECONDS)
+
+
 @contextmanager
 def _experiments_lock(csv_path):
     lock_path = _lock_file_path(csv_path)
@@ -147,7 +164,7 @@ def _experiments_lock(csv_path):
             import msvcrt
 
             stream.seek(0)
-            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            _retry_nonblocking_lock(msvcrt.locking, stream.fileno(), mode=msvcrt.LK_NBLCK)
         else:
             import fcntl
 

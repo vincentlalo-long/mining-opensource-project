@@ -1,5 +1,6 @@
 """Experiment harness validation, append-only persistence and CLI checks."""
 
+import errno
 import io
 import json
 import multiprocessing
@@ -16,10 +17,12 @@ from gh_ecosystem.status import check_results_header
 
 from gh_ecosystem.experiments import (
     EXPERIMENTS,
+    WINDOWS_LOCK_RETRY_SECONDS,
     ExperimentResult,
     ExperimentSpec,
     Measurement,
     _lock_file_path,
+    _retry_nonblocking_lock,
     append_experiment_rows,
     build_rows,
     main,
@@ -485,6 +488,42 @@ class RunExperimentTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("make exp:", stderr.getvalue())
             self.assertFalse(csv_path.exists())
+
+
+class WindowsLockTests(unittest.TestCase):
+    def test_retries_with_short_sleep_on_eacces_and_edeadlk(self):
+        calls = []
+        pending = [OSError(errno.EACCES, "busy"), OSError(errno.EDEADLK, "deadlock")]
+
+        def locking(fd, mode, size):
+            calls.append((fd, mode, size))
+            if pending:
+                raise pending.pop(0)
+
+        sleeps = []
+        _retry_nonblocking_lock(locking, 3, mode=2, sleep=sleeps.append)
+
+        self.assertEqual(calls, [(3, 2, 1)] * 3)
+        self.assertEqual(sleeps, [WINDOWS_LOCK_RETRY_SECONDS] * 2)
+        self.assertLessEqual(WINDOWS_LOCK_RETRY_SECONDS, 0.02)
+
+    def test_reraises_unexpected_oserror(self):
+        def locking(fd, mode, size):
+            raise OSError(errno.EINVAL, "bad mode")
+
+        with self.assertRaises(OSError):
+            _retry_nonblocking_lock(locking, 0, mode=2, sleep=lambda _: None)
+
+    def test_gives_up_after_max_attempts(self):
+        calls = []
+
+        def locking(fd, mode, size):
+            calls.append((fd, mode, size))
+            raise OSError(errno.EACCES, "busy")
+
+        with self.assertRaises(OSError):
+            _retry_nonblocking_lock(locking, 0, mode=2, sleep=lambda _: None, max_attempts=3)
+        self.assertEqual(len(calls), 3)
 
 
 if __name__ == "__main__":
