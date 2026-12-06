@@ -187,7 +187,8 @@ def data_file_bytes(config, table):
 
 def record_run(config, config_path, rows, results):
     bronze, silver, gold = (results[job] for job in ("bronze", "silver", "gold"))
-    tables = [bronze["table"], *silver["tables"].values(), gold["table"]]
+    gold_tables = list(gold["tables"].values()) if "tables" in gold else [gold["table"]]
+    tables = list(dict.fromkeys([bronze["table"], *silver["tables"].values(), *gold_tables]))
     sizes = {".".join(table.split(".")[-2:]): data_file_bytes(config, table) for table in tables}
     measurements = [
         ("raw.verified_hours", len(rows), "hours"),

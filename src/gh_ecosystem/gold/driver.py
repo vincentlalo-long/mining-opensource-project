@@ -6,6 +6,11 @@ import uuid
 from pathlib import Path
 
 from gh_ecosystem.bronze import resolve_path
+from gh_ecosystem.gold.community import (
+    commit_community_tables,
+    prepare_community_tables,
+    unpersist_community_tables,
+)
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, load_config, read_csv, utc_now, write_csv
 from gh_ecosystem.silver.driver import _location_clause
 from gh_ecosystem.spark_runtime import create_spark, sql_identifier
@@ -41,6 +46,8 @@ def record_gold_evidence(config, config_path, result):
     csv_path = resolve_path(config["inspection"]["experiments_path"])
     rows = read_csv(csv_path, EXPERIMENT_COLUMNS)
     source = result["source_table"]
+    community_tables = result.get("community_tables", {})
+    experiment_id = "ISSUE-17" if community_tables else "ISSUE-14"
     metrics = [
         ("gold.metric_row_count", result["total_metric_rows"], "rows"),
         ("gold.event_count", result["total_event_count"], "events"),
@@ -49,9 +56,13 @@ def record_gold_evidence(config, config_path, result):
         metrics.append(("gold.trino_row_count", result["trino_row_count"], "rows"))
     if "trino_event_count" in result:
         metrics.append(("gold.trino_event_count", result["trino_event_count"], "events"))
+    for entity, details in community_tables.items():
+        metrics.append((f"gold.{entity}_row_count", details["row_count"], "rows"))
+        if "trino_row_count" in details:
+            metrics.append((f"gold.trino_{entity}_row_count", details["trino_row_count"], "rows"))
     for metric, value, unit in metrics:
         rows.append({
-            "experiment_id": "ISSUE-14",
+            "experiment_id": experiment_id,
             "run_id": result["run_id"],
             "recorded_at": result["recorded_at"],
             "config": result["config"],
@@ -75,6 +86,7 @@ def build_gold(config_path, *, spark=None):
     owns_session = spark is None
     spark = create_spark(config, app_name="gh-gold") if owns_session else spark
     aggregated = None
+    prepared_community = None
 
     try:
         silver_df = spark.table(silver_table)
@@ -89,7 +101,7 @@ def build_gold(config_path, *, spark=None):
             .persist(StorageLevel.DISK_ONLY)
         )
 
-        # Materialize and validate on the small aggregated frame (single scan of silver.events)
+        # Materialize and validate all Gold frames before overwriting any Iceberg table.
         expected_rows = aggregated.count()
         if not expected_rows:
             raise ValueError(f"No silver events found in {silver_table.replace('`', '')}")
@@ -103,6 +115,7 @@ def build_gold(config_path, *, spark=None):
             raise ValueError(f"Found {invalid_groups} invalid gold group(s) with missing created_at or event_type")
 
         expected_events = int(aggregated.agg(F.coalesce(F.sum("event_count"), F.lit(0))).first()[0])
+        prepared_community = prepare_community_tables(spark, config)
 
         gold_table = _ensure_gold_table(spark, config)
         aggregated.writeTo(gold_table).overwrite(F.lit(True))
@@ -121,6 +134,10 @@ def build_gold(config_path, *, spark=None):
         partition_fields = spark.table(gold_table + ".partitions").schema["partition"].dataType.fieldNames()
         data_files = [r["file_path"] for r in spark.table(gold_table + ".files").select("file_path").collect()]
 
+        community_tables = commit_community_tables(spark, config, prepared_community)
+        tables = {"event_volume_daily": gold_table.replace("`", "")}
+        tables.update({entity: details["table"] for entity, details in community_tables.items()})
+
         result = {
             "status": "success",
             "run_id": str(uuid.uuid4()),
@@ -129,6 +146,8 @@ def build_gold(config_path, *, spark=None):
             "metric": "event_volume_daily",
             "source_table": silver_table.replace("`", ""),
             "table": gold_table.replace("`", ""),
+            "tables": tables,
+            "community_tables": community_tables,
             "total_metric_rows": written_rows,
             "total_event_count": written_events,
             "partitions": partitions,
@@ -138,6 +157,7 @@ def build_gold(config_path, *, spark=None):
         print("GOLD_RESULT=" + json.dumps(result, ensure_ascii=False), flush=True)
         return result
     finally:
+        unpersist_community_tables(prepared_community)
         if aggregated is not None:
             aggregated.unpersist()
         if owns_session:

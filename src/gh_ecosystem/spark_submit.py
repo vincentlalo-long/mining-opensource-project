@@ -392,9 +392,21 @@ def verify_trino(config, result, job="bronze"):
                 f"Spark/Trino gold count mismatch: Spark={result['total_metric_rows']}/{result['total_event_count']}, "
                 f"Trino={row_count}/{event_count}"
             )
+        community_tables = result.get("community_tables", {})
+        for details in community_tables.values():
+            table = details["table"]
+            count = trino_count(config, table)
+            if count != details["row_count"]:
+                raise ValueError(
+                    f"{table} count mismatch: Spark={details['row_count']}, Trino={count}"
+                )
+            details["trino_row_count"] = count
         result["trino_row_count"] = row_count
         result["trino_event_count"] = event_count
-        return f"{row_count} gold rows / {event_count} events"
+        summary = f"{row_count} gold rows / {event_count} events"
+        if community_tables:
+            summary += f" / {len(community_tables)} community tables reconciled"
+        return summary
     raise ValueError(f"Unsupported job for Trino verification: {job!r}")
 
 

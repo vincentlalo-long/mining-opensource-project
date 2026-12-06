@@ -101,6 +101,7 @@ test-silver-spark: ## run real Spark/Iceberg silver regression tests (requires t
 
 test-gold: ## exercise gold daily volume aggregation and metrics
 	$(PY) -m unittest discover -s tests -p 'test_gold.py' -v
+	$(PY) -m unittest discover -s tests -p 'test_community.py' -v
 
 test-gold-spark: ## run real Spark/Iceberg gold regression tests (requires the Spark runtime)
 	GOLD_SPARK_TEST=1 $(PY) -m unittest discover -s tests -p 'test_gold.py' -v
