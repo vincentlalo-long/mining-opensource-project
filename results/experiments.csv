@@ -858,3 +858,9 @@ ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config
 ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_issue_pr_relationships_daily_row_count,4713,rows
 ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.repository_growth_daily_row_count,158734,rows
 ISSUE-17,b699a8f5-7c2c-43b3-a6b2-267e6c3b9027,2026-12-05T16:15:45.307371Z,config/local.yml,gh_ecosystem.silver.events,gold.trino_repository_growth_daily_row_count,158734,rows
+EXP-002,37b241a8-5914-4b21-bc42-76fe63408eb6,2026-12-06T09:20:52.378398Z,config/local.yml,harness:noop,noop.wall_seconds,3.1099989428184927e-07,seconds
+EXP-002,37b241a8-5914-4b21-bc42-76fe63408eb6,2026-12-06T09:20:52.378398Z,config/local.yml,harness:noop,noop.status,1,boolean
+EXP-002,a0551588-b19c-4496-8f54-783f568e2dbc,2026-12-06T09:20:52.513363Z,config/local.yml,harness:noop,noop.wall_seconds,3.6100027500651777e-07,seconds
+EXP-002,a0551588-b19c-4496-8f54-783f568e2dbc,2026-12-06T09:20:52.513363Z,config/local.yml,harness:noop,noop.status,1,boolean
+EXP-002,782d72f0-f537-4517-b1ef-648534f0f6a5,2026-12-06T09:47:09.143922Z,config/local.yml,harness:noop,noop.wall_seconds,2.799970388878137e-07,seconds
+EXP-002,782d72f0-f537-4517-b1ef-648534f0f6a5,2026-12-06T09:47:09.143922Z,config/local.yml,harness:noop,noop.status,1,boolean
