@@ -114,6 +114,7 @@ test-pipeline: ## exercise the range pipeline without downloading data or starti
 
 test-experiments: ## exercise experiment harness append, header compatibility and validation
 	$(PY) -m unittest discover -s tests -p 'test_experiments.py' -v
+	$(PY) -m unittest discover -s tests -p 'test_bench_storage_scan.py' -v
 
 bronze: ## raw .json.gz -> bronze.events; SCOPE_HOUR=... for one UTC hour
 	$(call require,jobs/build_bronze.py)
