@@ -1,4 +1,4 @@
-"""Verify the Spark-written gold Iceberg table in Trino and bootstrap one Superset chart."""
+"""Verify all Gold Iceberg tables and SQL queries in Trino and provision the Superset dashboard."""
 
 import argparse
 import base64
@@ -9,12 +9,45 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from gh_ecosystem.ingest import load_config, parse_hour
+from gh_ecosystem.serving_spec import (
+    CHART_SPECS,
+    GOLD_TABLES,
+    QUERY_PACK_PATH,
+    build_bootstrap_spec,
+    load_query_pack,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMESPACE = "gh"
 TRINO_CATALOG = "iceberg"
 TRINO_SCHEMA = "gold"
 TRINO_TABLE = "event_volume_daily"
+
+
+TRINO_HTTP_URL = "http://trino:8080/v1/statement"
+_TRINO_HTTP_SCRIPT = """\
+import json, sys, urllib.request
+sql = sys.stdin.read()
+req = urllib.request.Request(
+    sys.argv[1],
+    data=sql.encode("utf-8"),
+    headers={"X-Trino-User": "gh-serve"},
+    method="POST",
+)
+rows = []
+while True:
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        page = json.load(resp)
+    if "error" in page:
+        raise SystemExit("Trino query failed: " + page["error"].get("message", str(page["error"])))
+    if page.get("data"):
+        rows.extend(page["data"])
+    if "nextUri" not in page:
+        break
+    req = urllib.request.Request(page["nextUri"], headers={"X-Trino-User": "gh-serve"})
+for row in rows:
+    print("\\t".join("" if v is None else str(v) for v in row))
+"""
 
 
 def run(command, input_text=None):
@@ -26,8 +59,14 @@ def run(command, input_text=None):
 
 
 def trino(sql):
-    return run(["kubectl", "-n", NAMESPACE, "exec", "deploy/trino", "--",
-                "trino", "--output-format", "TSV", "--execute", sql])
+    """Execute SQL against Trino HTTP API from deploy/superset without spawning a JVM inside deploy/trino."""
+    return run(
+        [
+            "kubectl", "-n", NAMESPACE, "exec", "-i", "deploy/superset", "--",
+            "python", "-c", _TRINO_HTTP_SCRIPT, TRINO_HTTP_URL,
+        ],
+        input_text=sql,
+    )
 
 
 def sql_literal(value):
@@ -35,38 +74,97 @@ def sql_literal(value):
 
 
 def verify_gold_in_trino(hour=None):
-    """Query the Spark-written Iceberg gold table directly without inserting from local JSONL."""
+    """Verify all 8 Spark-written Iceberg Gold tables directly in Trino without DDL or INSERT."""
     where_clause = ""
     if hour is not None:
         event_date = parse_hour(hour).strftime("%Y-%m-%d")
         where_clause = f" WHERE event_date = DATE {sql_literal(event_date)}"
-    output = trino(
-        f"SELECT count(*), coalesce(sum(event_count), 0), count(DISTINCT event_date) "
-        f"FROM {TRINO_CATALOG}.{TRINO_SCHEMA}.{TRINO_TABLE}{where_clause}"
-    )
-    lines = [line for line in output.splitlines() if line.strip()]
-    if not lines:
-        raise RuntimeError("Trino verification query returned empty output")
-    fields = lines[-1].split("\t")
-    if len(fields) != 3:
-        raise RuntimeError(f"Unexpected Trino verification output: {output!r}")
-    result = {"rows": int(fields[0]), "event_count": int(fields[1]), "dates": int(fields[2])}
-    if result["rows"] <= 0 or result["event_count"] <= 0:
-        raise RuntimeError(
-            f"Spark-written Iceberg table {TRINO_CATALOG}.{TRINO_SCHEMA}.{TRINO_TABLE} has no rows"
-            + (f" for {hour}" if hour else "")
-            + "; run make gold CONFIG=... first"
-        )
-    return result
+
+    tables = {}
+    for spec in GOLD_TABLES:
+        table_name = spec["table_name"]
+        fqn = f"{TRINO_CATALOG}.{TRINO_SCHEMA}.{table_name}"
+        if spec["has_event_count"]:
+            sql = (
+                f"SELECT count(*), coalesce(sum(event_count), 0), count(DISTINCT event_date) "
+                f"FROM {fqn}{where_clause}"
+            )
+            expected_cols = 3
+        else:
+            sql = f"SELECT count(*), count(DISTINCT event_date) FROM {fqn}{where_clause}"
+            expected_cols = 2
+
+        output = trino(sql)
+        lines = [line for line in output.splitlines() if line.strip()]
+        if not lines:
+            raise RuntimeError(f"Trino verification query returned empty output for {fqn}")
+        fields = lines[-1].split("\t")
+        if len(fields) != expected_cols:
+            raise RuntimeError(f"Unexpected Trino verification output for {fqn}: {output!r}")
+
+        if spec["has_event_count"]:
+            entry = {"rows": int(fields[0]), "event_count": int(fields[1]), "dates": int(fields[2])}
+            empty = entry["rows"] <= 0 or entry["event_count"] <= 0
+        else:
+            entry = {"rows": int(fields[0]), "dates": int(fields[1])}
+            empty = entry["rows"] <= 0
+
+        if empty:
+            raise RuntimeError(
+                f"Spark-written Iceberg table {fqn} has no rows"
+                + (f" for {hour}" if hour else "")
+                + "; run make gold CONFIG=... first"
+            )
+        tables[table_name] = entry
+
+    primary = tables[TRINO_TABLE]
+    return {
+        "rows": primary["rows"],
+        "event_count": primary["event_count"],
+        "dates": primary["dates"],
+        "tables": tables,
+    }
 
 
-def bootstrap_superset():
+def verify_query_pack_in_trino(query_pack_path=None):
+    """Execute every saved query in k8s/superset/queries.sql against Trino and verify non-empty rows."""
+    path = Path(query_pack_path) if query_pack_path is not None else ROOT / QUERY_PACK_PATH
+    queries = load_query_pack(path)
+    missing = sorted({c["key"] for c in CHART_SPECS} - set(queries))
+    if missing:
+        raise RuntimeError(f"Query pack {path} is missing queries for charts: {missing}")
+    counts = {}
+    for key, sql in queries.items():
+        output = trino(f"SELECT count(*) FROM (\n{sql}\n) AS _q")
+        lines = [line for line in output.splitlines() if line.strip()]
+        if not lines:
+            raise RuntimeError(f"Trino query pack check returned empty output for {key}")
+        raw_count = lines[-1].strip()
+        if not raw_count.isdigit():
+            raise RuntimeError(f"Unexpected Trino query pack count for {key}: {output!r}")
+        row_count = int(raw_count)
+        if row_count <= 0:
+            raise RuntimeError(f"Saved query {key!r} returned 0 rows in Trino")
+        counts[key] = row_count
+    return counts
+
+
+def bootstrap_superset(spec=None):
+    """Pass the declarative bootstrap spec to k8s/superset/bootstrap.py inside deploy/superset."""
+    payload = spec if spec is not None else build_bootstrap_spec()
+    encoded_spec = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
     script = (ROOT / "k8s/superset/bootstrap.py").read_text(encoding="utf-8")
-    output = run(["kubectl", "-n", NAMESPACE, "exec", "-i", "deploy/superset", "--", "python", "-"], script)
+    output = run(
+        [
+            "kubectl", "-n", NAMESPACE, "exec", "-i", "deploy/superset", "--",
+            "env", f"SUPERSET_BOOTSTRAP_SPEC_B64={encoded_spec}", "python", "-",
+        ],
+        script,
+    )
     marker = "SERVING_BOOTSTRAP_JSON="
     for line in reversed(output.splitlines()):
         if line.startswith(marker):
-            return json.loads(base64.b64decode(line[len(marker):]).decode())
+            return json.loads(base64.b64decode(line[len(marker):]).decode("utf-8"))
     raise RuntimeError(f"Superset bootstrap output missing JSON marker:\n{output[-4000:]}")
 
 
@@ -74,10 +172,16 @@ def serve(config_path, hour=None):
     config_path = Path(config_path)
     load_config(config_path)
     trino_result = verify_gold_in_trino(hour=hour)
+    query_pack_result = verify_query_pack_in_trino()
 
     superset_result = bootstrap_superset()
-    if superset_result.get("chart_rows", 0) <= 0:
-        raise RuntimeError(f"Superset verification returned no rows: {superset_result}")
+    charts = superset_result.get("charts", {})
+    missing_charts = [c["key"] for c in CHART_SPECS if c["key"] not in charts]
+    if missing_charts:
+        raise RuntimeError(f"Superset bootstrap missing charts: {', '.join(missing_charts)}")
+    empty_charts = [key for key, info in charts.items() if info.get("chart_rows", 0) <= 0]
+    if empty_charts:
+        raise RuntimeError(f"Superset verification returned no rows for chart(s): {', '.join(empty_charts)}")
 
     resolved_config = config_path.resolve()
     config_label = (
@@ -87,12 +191,13 @@ def serve(config_path, hour=None):
     )
     table_fqn = f"{TRINO_CATALOG}.{TRINO_SCHEMA}.{TRINO_TABLE}"
     evidence = {
-        "issue": "https://github.com/vincentlalo-long/mining-opensource-project/issues/14",
+        "issue": "https://github.com/vincentlalo-long/mining-opensource-project/issues/19",
         "run_id": str(uuid.uuid4()),
         "recorded_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "config": config_label,
         "source_hour": hour,
         "source_table": table_fqn,
+        "dashboard_url": superset_result.get("dashboard_url"),
         "gold_rows": trino_result["rows"],
         "gold_event_count": trino_result["event_count"],
         "trino": {
@@ -101,14 +206,15 @@ def serve(config_path, hour=None):
             "table": TRINO_TABLE,
             **trino_result,
         },
+        "query_pack": query_pack_result,
         "superset": superset_result,
         "status": "complete",
     }
-    path = ROOT / "results/issue_14_serving.json"
+    path = ROOT / "results/issue_19_serving.json"
     path.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     print(f"Serving evidence: {path.relative_to(ROOT).as_posix()}")
-    print(f"Trino: {trino_result['rows']} rows / {trino_result['event_count']} events from {table_fqn}")
-    print(f"Superset chart: {superset_result.get('chart_url')}")
+    print(f"Trino: {len(trino_result['tables'])} gold tables verified, {len(query_pack_result)} saved queries verified")
+    print(f"Superset dashboard ({len(charts)} charts): {superset_result.get('dashboard_url')}")
     return evidence
 
 
