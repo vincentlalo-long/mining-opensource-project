@@ -73,6 +73,6 @@
     "evidence_path": "results/issue_15_silver.json"
   },
   "gold": {
-    "evidence_path": "results/issue_17_gold.json"
+    "evidence_path": "results/issue_16_gold.json"
   }
 }

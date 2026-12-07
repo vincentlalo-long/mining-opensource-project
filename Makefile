@@ -102,6 +102,7 @@ test-silver-spark: ## run real Spark/Iceberg silver regression tests (requires t
 test-gold: ## exercise gold daily volume aggregation and metrics
 	$(PY) -m unittest discover -s tests -p 'test_gold.py' -v
 	$(PY) -m unittest discover -s tests -p 'test_community.py' -v
+	$(PY) -m unittest discover -s tests -p 'test_metrics.py' -v
 
 test-gold-spark: ## run real Spark/Iceberg gold regression tests (requires the Spark runtime)
 	GOLD_SPARK_TEST=1 $(PY) -m unittest discover -s tests -p 'test_gold.py' -v
@@ -123,7 +124,7 @@ silver: ## bronze -> silver Iceberg tables, always deduplicated globally
 	$(call require,jobs/build_silver.py)
 	$(PY) -m gh_ecosystem.spark_submit --job silver --config $(CONFIG)
 
-gold: ## silver -> gold Iceberg metric tables, one row per date and event type
+gold: ## silver -> gold Iceberg metric tables (volume, activity, contributors and community)
 	$(call require,jobs/build_gold.py)
 	$(PY) -m gh_ecosystem.spark_submit --job gold --config $(CONFIG)
 

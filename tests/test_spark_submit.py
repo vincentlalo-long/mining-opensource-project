@@ -447,3 +447,108 @@ class SubmissionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "gold\\.repository_growth_daily.*count mismatch"):
                     spark_submit.main(cli)
                 self.assertEqual((evidence.read_bytes(), csv_path.read_bytes()), before)
+
+    def test_gold_mandatory_tables_reconcile_trino_counts_before_recording(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = copy.deepcopy(LOCAL)
+            evidence = root / "gold.json"
+            csv_path = root / "experiments.csv"
+            config["gold"]["evidence_path"] = str(evidence)
+            config["inspection"]["experiments_path"] = str(csv_path)
+            config_path = root / "config.yml"
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+            write_csv(csv_path, spark_submit.EXPERIMENT_COLUMNS, [])
+
+            community_tables = {
+                "community_development_daily": {
+                    "table": "gh_ecosystem.gold.community_development_daily",
+                    "row_count": 4,
+                },
+                "issue_pr_relationships_daily": {
+                    "table": "gh_ecosystem.gold.issue_pr_relationships_daily",
+                    "row_count": 0,
+                },
+                "repository_growth_daily": {
+                    "table": "gh_ecosystem.gold.repository_growth_daily",
+                    "row_count": 4,
+                },
+            }
+            mandatory_tables = {
+                "active_repositories_daily": {
+                    "table": "gh_ecosystem.gold.active_repositories_daily",
+                    "row_count": 2,
+                },
+                "temporal_activity": {
+                    "table": "gh_ecosystem.gold.temporal_activity",
+                    "row_count": 20,
+                    "event_count": 100,
+                },
+                "repository_activity_daily": {
+                    "table": "gh_ecosystem.gold.repository_activity_daily",
+                    "row_count": 4,
+                    "event_count": 100,
+                },
+                "contributor_concentration_daily": {
+                    "table": "gh_ecosystem.gold.contributor_concentration_daily",
+                    "row_count": 4,
+                },
+            }
+            gold_result = {
+                "status": "success",
+                "run_id": "gold-16-run",
+                "recorded_at": "2024-01-01T00:00:00Z",
+                "source_table": "gh_ecosystem.silver.events",
+                "table": "gh_ecosystem.gold.event_volume_daily",
+                "tables": {
+                    "event_volume_daily": "gh_ecosystem.gold.event_volume_daily",
+                    **{name: details["table"] for name, details in community_tables.items()},
+                    **{name: details["table"] for name, details in mandatory_tables.items()},
+                },
+                "community_tables": community_tables,
+                "mandatory_tables": mandatory_tables,
+                "total_metric_rows": 15,
+                "total_event_count": 100,
+            }
+            table_counts = {
+                "gh_ecosystem.gold.community_development_daily": 4,
+                "gh_ecosystem.gold.issue_pr_relationships_daily": 0,
+                "gh_ecosystem.gold.repository_growth_daily": 4,
+                "gh_ecosystem.gold.active_repositories_daily": 2,
+                "gh_ecosystem.gold.contributor_concentration_daily": 4,
+            }
+            table_totals = {
+                "gh_ecosystem.gold.event_volume_daily": (15, 100),
+                "gh_ecosystem.gold.temporal_activity": (20, 100),
+                "gh_ecosystem.gold.repository_activity_daily": (4, 100),
+            }
+            cli = ["--job", "gold", "--config", str(config_path)]
+            with patch.object(spark_submit, "local_environment", return_value=({}, [])), \
+                 patch.object(spark_submit, "docker_submit", side_effect=lambda *a, **kw: copy.deepcopy(gold_result)), \
+                 patch.object(spark_submit, "trino_gold_totals", side_effect=lambda cfg, table: table_totals[table]) as totals, \
+                 patch.object(spark_submit, "trino_count", side_effect=lambda cfg, table: table_counts[table]) as count:
+                self.assertEqual(spark_submit.main(cli), 0)
+                self.assertCountEqual([c.args[1] for c in totals.call_args_list], table_totals.keys())
+                self.assertCountEqual([c.args[1] for c in count.call_args_list], table_counts.keys())
+                saved = load_config(evidence)
+                self.assertEqual(saved["mandatory_tables"]["temporal_activity"]["trino_event_count"], 100)
+                self.assertEqual(saved["mandatory_tables"]["active_repositories_daily"]["trino_row_count"], 2)
+                with csv_path.open(newline="", encoding="utf-8") as stream:
+                    csv_rows = list(csv.DictReader(stream))
+                self.assertEqual({row["experiment_id"] for row in csv_rows}, {"ISSUE-16"})
+                metrics = {row["metric"]: row["value"] for row in csv_rows}
+                self.assertEqual(metrics["gold.trino_temporal_activity_event_count"], "100")
+                self.assertEqual(metrics["gold.trino_repository_activity_daily_event_count"], "100")
+                self.assertEqual(metrics["gold.trino_contributor_concentration_daily_row_count"], "4")
+
+                before = (evidence.read_bytes(), csv_path.read_bytes())
+                table_totals["gh_ecosystem.gold.temporal_activity"] = (20, 99)
+                with self.assertRaisesRegex(ValueError, "gold\\.temporal_activity.*count mismatch"):
+                    spark_submit.main(cli)
+                self.assertEqual((evidence.read_bytes(), csv_path.read_bytes()), before)
+
+                table_totals["gh_ecosystem.gold.temporal_activity"] = (20, 100)
+                table_counts["gh_ecosystem.gold.contributor_concentration_daily"] = 3
+                with self.assertRaisesRegex(ValueError, "gold\\.contributor_concentration_daily.*count mismatch"):
+                    spark_submit.main(cli)
+                self.assertEqual((evidence.read_bytes(), csv_path.read_bytes()), before)
