@@ -129,7 +129,12 @@ Decision: Triển khai 3 bảng Gold do Owner C phụ trách trong `src/gh_ecosy
 Why: Dùng thuần Spark SQL giúp chạy trực tiếp trên executor JVM khi scale lên 30 ngày / 100M sự kiện; self-join theo ngày dương lịch tránh lỗi sai ngày của `LAG()` khi chuỗi ngày bị gián đoạn; left-join `silver.issues_events` bảo toàn dữ liệu trên smoke 1 giờ lẫn phạm vi nhiều ngày; tie-break rõ ràng đảm bảo thứ hạng không phụ thuộc thứ tự dòng.
 Rejected: Dùng `LAG()` trên chuỗi ngày thưa; inner join `silver.issues_events` làm rơi liên kết tới issue cũ; viết Python UDF phân tích payload; gán ngưỡng `fast_growth` cứng trong bảng Gold.
 
-## D-021 — Bảng Gold bắt buộc về hoạt động kho lưu trữ, phân bố theo giờ và mức độ tập trung đóng góp (#16) (2026-12-06)
+## D-021 — Khung đo thử nghiệm `make exp` (#20) (2026-12-06)
+Decision: Triển khai `src/gh_ecosystem/experiments.py` sau `make exp EXP=<id> CONFIG=<path>` với hợp đồng bất biến `Measurement`/`ExperimentResult`, kiểm tra trước khi ghi (từ chối trường thiếu, `bool`, chuỗi, `NaN`/`Inf` và batch rỗng), ghi nối thật sự ở chế độ `"a"` dưới khóa file trong `tempfile.gettempdir()`, kiểm header trước khi chạy, ánh xạ đường dẫn `/workspace/` qua `host_path`, và thử nghiệm no-op thật `EXP-002` để kiểm chứng offline; công khai `record_measurements` cho `#21`–`#24`.
+Why: Giữ `results/experiments.csv` chỉ được nối thêm và tương thích `make check` mà không làm bẩn `results/` bằng file `.lock`, dừng sớm khi header sai trước các lần chạy Spark dài, và cho mọi issue S4 (`#21`–`#24`) dùng chung một writer đã kiểm tra.
+Rejected: Ghi lại toàn bộ CSV bằng `write_csv` mỗi lần chạy; đặt file `.lock` trong `results/` được track; chấp nhận `bool` hoặc số dạng chuỗi; hardcode đường dẫn hoặc đăng ký benchmark giả cho `#21`–`#24`.
+
+## D-022 — Bảng Gold bắt buộc về hoạt động kho lưu trữ, phân bố theo giờ và mức độ tập trung đóng góp (#16) (2026-12-06)
 Decision: Hoàn thiện 4 bảng Gold bắt buộc còn lại trong `event_contract_v1.json` tại `src/gh_ecosystem/gold/metrics.py` bằng thuần Spark SQL (không dùng Python UDF), ghi vào catalog `gh_ecosystem` theo định dạng Iceberg v2 Parquet tại `s3://{gold_bucket}/{entity}`, phân vùng `event_date` và ghi đè toàn cục idempotent (`overwrite(true)`) trong cùng lệnh `make gold` (cùng `gold.event_volume_daily` của #14 và 3 bảng cộng đồng/tăng trưởng kể cả `gold.repository_growth_daily` đã hoàn thiện tại D-020/#17):
 1. `gold.active_repositories_daily` (grain `event_date` từ `silver.events`): `active_repository_count` = số `repo_id` duy nhất có ít nhất một sự kiện trong ngày UTC.
 2. `gold.temporal_activity` (grain `(event_date, event_hour, event_type)` từ `silver.events`): `event_hour` trong khoảng `0..23` theo múi giờ UTC, `event_count` là tổng số sự kiện theo ngày, giờ và loại sự kiện.
