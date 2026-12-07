@@ -97,7 +97,7 @@ class ServingTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "missing"):
                 serving.verify_query_pack_in_trino(incomplete)
 
-    def test_bootstrap_superset_passes_encoded_spec_and_decodes_marker(self):
+    def test_bootstrap_superset_streams_spec_via_stdin_and_decodes_marker(self):
         from gh_ecosystem import serving_spec
         captured = {}
         payload = {"database_id": 1, "dataset_id": 1, "chart_id": 1, "chart_rows": 15, "charts": {}}
@@ -111,9 +111,11 @@ class ServingTests(unittest.TestCase):
         with mock.patch.object(serving, "run", side_effect=fake_run):
             self.assertEqual(serving.bootstrap_superset(), payload)
 
-        spec_arg = next(a for a in captured["command"] if a.startswith("SUPERSET_BOOTSTRAP_SPEC_B64="))
-        decoded = json.loads(base64.b64decode(spec_arg.split("=", 1)[1]).decode("utf-8"))
-        self.assertEqual(decoded, serving_spec.build_bootstrap_spec())
+        self.assertFalse(any("SUPERSET_BOOTSTRAP_SPEC_B64" in a for a in captured["command"]))
+        self.assertLess(sum(len(a) for a in captured["command"]), 512)
+        envelope = json.loads(captured["input_text"])
+        self.assertEqual(envelope["spec"], serving_spec.build_bootstrap_spec())
+        self.assertIn("def provision(", envelope["script"])
 
         with mock.patch.object(serving, "run", return_value="no marker here"):
             with self.assertRaises(RuntimeError):
@@ -236,6 +238,7 @@ class ServingSpecTests(unittest.TestCase):
     def test_time_series_charts_use_chronological_order_and_sufficient_limits(self):
         from gh_ecosystem import serving_spec
         by_key = {c["key"]: c for c in serving_spec.CHART_SPECS}
+        self.assertEqual(by_key["event_volume_by_type"]["params_template"].get("xAxisLabelRotation"), 45)
         active_repos = by_key["active_repositories_daily"]
         self.assertEqual(active_repos["query_template"]["queries"][0]["orderby"], [["event_date", True]])
         self.assertGreaterEqual(active_repos["params_template"]["row_limit"], 1000)
@@ -245,6 +248,14 @@ class ServingSpecTests(unittest.TestCase):
         self.assertGreaterEqual(hourly["params_template"]["row_limit"], 1000)
         self.assertEqual(hourly["params_template"].get("x_axis_sort_series"), "name")
         self.assertTrue(hourly["params_template"].get("x_axis_sort_series_ascending"))
+
+    def test_repo_table_charts_preserve_daily_grain_for_multiday_accuracy(self):
+        from gh_ecosystem import serving_spec
+        repo_charts = [c for c in serving_spec.CHART_SPECS if c["supports_repo_filter"]]
+        self.assertEqual(len(repo_charts), 5)
+        for chart in repo_charts:
+            self.assertEqual(chart["params_template"]["groupby"], ["event_date", "repo_id"], msg=chart["key"])
+            self.assertEqual(chart["query_template"]["queries"][0]["columns"], ["event_date", "repo_id"], msg=chart["key"])
 
     def test_native_filters_scope_repo_id_strictly_to_repo_charts(self):
         from gh_ecosystem import serving_spec

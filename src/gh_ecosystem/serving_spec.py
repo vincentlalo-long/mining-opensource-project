@@ -67,6 +67,7 @@ def _bar_chart(
     stack=None,
     x_axis_sort_series=None,
     x_axis_sort_series_ascending=None,
+    x_axis_label_rotation=None,
 ):
     columns = [x_axis, *groupby]
     params = {
@@ -85,6 +86,8 @@ def _bar_chart(
         params["x_axis_sort_series"] = x_axis_sort_series
     if x_axis_sort_series_ascending is not None:
         params["x_axis_sort_series_ascending"] = x_axis_sort_series_ascending
+    if x_axis_label_rotation is not None:
+        params["xAxisLabelRotation"] = x_axis_label_rotation
     sort_target = orderby_col if orderby_col is not None else metrics[0]
     sort_asc = (not order_desc) if orderby_asc is None else orderby_asc
     query = {
@@ -193,6 +196,7 @@ CHART_SPECS = (
         row_limit=100,
         order_desc=True,
         show_legend=False,
+        x_axis_label_rotation=45,
     ),
     _bar_chart(
         key="active_repositories_daily",
@@ -226,7 +230,7 @@ CHART_SPECS = (
         key="repository_activity_patterns",
         slice_name="Push / Issue / PR / Fork patterns",
         table_name="repository_activity_daily",
-        groupby=("repo_id",),
+        groupby=("event_date", "repo_id"),
         metrics=[
             _M_EVENT_COUNT,
             _M_UNIQUE_CONTRIB,
@@ -242,7 +246,7 @@ CHART_SPECS = (
         key="community_development_daily",
         slice_name="Community contributors (active, new, returning)",
         table_name="community_development_daily",
-        groupby=("repo_id",),
+        groupby=("event_date", "repo_id"),
         metrics=[
             _M_ACTIVE_CONTRIB,
             _M_NEW_CONTRIB,
@@ -256,7 +260,7 @@ CHART_SPECS = (
         key="contributor_concentration_daily",
         slice_name="Contributor concentration (top share & HHI)",
         table_name="contributor_concentration_daily",
-        groupby=("repo_id",),
+        groupby=("event_date", "repo_id"),
         metrics=[_M_TOP_SHARE, _M_HHI],
         order_metric=_M_HHI,
         order_desc=True,
@@ -279,7 +283,7 @@ CHART_SPECS = (
         key="issue_pr_relationships_daily",
         slice_name="Issue-to-PR explicit & closing links",
         table_name="issue_pr_relationships_daily",
-        groupby=("repo_id",),
+        groupby=("event_date", "repo_id"),
         metrics=[
             _M_EXPLICIT_LINKS,
             _M_CLOSING_LINKS,

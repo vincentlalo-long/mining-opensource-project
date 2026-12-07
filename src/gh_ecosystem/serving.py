@@ -149,17 +149,25 @@ def verify_query_pack_in_trino(query_pack_path=None):
     return counts
 
 
+_BOOTSTRAP_LOADER = (
+    "import json, sys; "
+    "p = json.load(sys.stdin); "
+    "ns = {'__name__': '__main__', 'BOOTSTRAP_SPEC': p['spec']}; "
+    "exec(compile(p['script'], 'k8s/superset/bootstrap.py', 'exec'), ns)"
+)
+
+
 def bootstrap_superset(spec=None):
-    """Pass the declarative bootstrap spec to k8s/superset/bootstrap.py inside deploy/superset."""
+    """Stream k8s/superset/bootstrap.py and its declarative spec via stdin into deploy/superset."""
     payload = spec if spec is not None else build_bootstrap_spec()
-    encoded_spec = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
     script = (ROOT / "k8s/superset/bootstrap.py").read_text(encoding="utf-8")
+    envelope = json.dumps({"script": script, "spec": payload})
     output = run(
         [
             "kubectl", "-n", NAMESPACE, "exec", "-i", "deploy/superset", "--",
-            "env", f"SUPERSET_BOOTSTRAP_SPEC_B64={encoded_spec}", "python", "-",
+            "python", "-c", _BOOTSTRAP_LOADER,
         ],
-        script,
+        envelope,
     )
     marker = "SERVING_BOOTSTRAP_JSON="
     for line in reversed(output.splitlines()):

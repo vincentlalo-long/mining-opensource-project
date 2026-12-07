@@ -1,7 +1,9 @@
 -- Saved Trino SQL Query Pack for GH Ecosystem Mandatory Analytics (Issue #19)
 --
--- Execute any query directly against Trino in the k3d cluster:
---   kubectl -n gh exec deploy/trino -- trino --execute "<SQL without trailing semicolon>"
+-- Execute any query directly in Superset SQL Lab (http://localhost:8088/sqllab, database "Trino Gold")
+-- or over Trino's HTTP /v1/statement API via `make serve` (`src/gh_ecosystem/serving.py:trino`).
+-- Avoid repeated `kubectl -n gh exec deploy/trino -- trino --execute ...` calls because deploy/trino
+-- runs with a 1536Mi memory limit (-Xmx1G server heap), so extra CLI JVMs can trigger OOM/restarts.
 --
 -- How to add a new chart:
 --   1. Add the Gold table (if new) to GOLD_TABLES and chart spec to CHART_SPECS in src/gh_ecosystem/serving_spec.py.
@@ -9,7 +11,7 @@
 --   3. Update tests/test_serving.py and rerun `make serve CONFIG=config/local.yml SMOKE_HOUR=2024-01-01-0`.
 --
 -- How to debug a failing dataset or chart:
---   1. Run the matching query below directly in Trino to confirm non-empty rows exist.
+--   1. Run the matching query below in Superset SQL Lab (or via `python3 -c 'from gh_ecosystem.serving import trino; ...'`).
 --   2. If 0 rows or table missing, rerun `make gold CONFIG=config/local.yml` (or `make all`).
 --   3. Rerun `make serve CONFIG=config/local.yml SMOKE_HOUR=2024-01-01-0` to refresh Superset metadata.
 --   4. Check `kubectl -n gh logs deploy/superset --tail=100` for Superset API or Trino connector errors.
