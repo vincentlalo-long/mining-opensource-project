@@ -159,6 +159,13 @@ class MandatoryGoldMetricsTests(unittest.TestCase):
             compute_repository_activity_daily([{"event_id": "1", "created_at": "2024-01-01T00:00:00Z", "event_type": "PushEvent", "repo_id": 10}])
         with self.assertRaises(ValueError):
             compute_contributor_concentration_daily([{"event_id": "1", "created_at": "2024-01-01T00:00:00Z", "event_type": "PushEvent", "actor_id": 1}])
+        for bad_id in (True, False, 0, -5, "10"):
+            with self.assertRaises(ValueError):
+                compute_active_repositories_daily([{"event_id": "1", "created_at": "2024-01-01T00:00:00Z", "event_type": "PushEvent", "repo_id": bad_id}])
+            with self.assertRaises(ValueError):
+                compute_repository_activity_daily([{"event_id": "1", "created_at": "2024-01-01T00:00:00Z", "event_type": "PushEvent", "repo_id": 10, "actor_id": bad_id}])
+            with self.assertRaises(ValueError):
+                compute_contributor_concentration_daily([{"event_id": "1", "created_at": "2024-01-01T00:00:00Z", "event_type": "PushEvent", "repo_id": bad_id, "actor_id": 1}])
 
     def test_event_contract_lists_all_mandatory_gold_tables_and_columns(self):
         contract = load_config(ROOT / "src/gh_ecosystem/event_contract_v1.json")

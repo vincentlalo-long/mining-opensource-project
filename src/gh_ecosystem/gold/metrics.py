@@ -26,6 +26,12 @@ def _utc_datetime(value):
     return datetime.fromisoformat(utc_timestamp(value).replace("Z", "+00:00"))
 
 
+def _require_positive_int(value, field_name, event_id):
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"Invalid {field_name} in silver event {event_id}: {value!r}")
+    return value
+
+
 def _parse_event_common(event):
     created_at = event.get("created_at")
     if created_at is None or (isinstance(created_at, str) and not created_at.strip()):
@@ -46,9 +52,7 @@ def compute_active_repositories_daily(silver_events):
     repos_by_date = defaultdict(set)
     for event in silver_events:
         event_date, _, _, repo_id, _ = _parse_event_common(event)
-        if repo_id is None:
-            raise ValueError(f"Missing repo_id in silver event: {event.get('event_id')}")
-        repos_by_date[event_date].add(int(repo_id))
+        repos_by_date[event_date].add(_require_positive_int(repo_id, "repo_id", event.get("event_id")))
     return [
         {"event_date": event_date, "active_repository_count": len(repos)}
         for event_date, repos in sorted(repos_by_date.items())
@@ -77,9 +81,9 @@ def compute_repository_activity_daily(silver_events):
     stats = {}
     for event in silver_events:
         event_date, _, event_type, repo_id, actor_id = _parse_event_common(event)
-        if repo_id is None or actor_id is None:
-            raise ValueError(f"Missing repo_id or actor_id in silver event: {event.get('event_id')}")
-        key = (event_date, int(repo_id))
+        repo_int = _require_positive_int(repo_id, "repo_id", event.get("event_id"))
+        actor_int = _require_positive_int(actor_id, "actor_id", event.get("event_id"))
+        key = (event_date, repo_int)
         bucket = stats.get(key)
         if bucket is None:
             bucket = {
@@ -92,7 +96,7 @@ def compute_repository_activity_daily(silver_events):
             }
             stats[key] = bucket
         bucket["event_count"] += 1
-        bucket["actors"].add(int(actor_id))
+        bucket["actors"].add(actor_int)
         if event_type == "PushEvent":
             bucket["push_count"] += 1
         elif event_type == "IssuesEvent":
@@ -122,9 +126,9 @@ def compute_contributor_concentration_daily(silver_events):
     actor_counts = defaultdict(Counter)
     for event in silver_events:
         event_date, _, _, repo_id, actor_id = _parse_event_common(event)
-        if repo_id is None or actor_id is None:
-            raise ValueError(f"Missing repo_id or actor_id in silver event: {event.get('event_id')}")
-        actor_counts[(event_date, int(repo_id))][int(actor_id)] += 1
+        repo_int = _require_positive_int(repo_id, "repo_id", event.get("event_id"))
+        actor_int = _require_positive_int(actor_id, "actor_id", event.get("event_id"))
+        actor_counts[(event_date, repo_int)][actor_int] += 1
 
     results = []
     for (event_date, repo_id), per_actor in sorted(actor_counts.items()):
@@ -186,16 +190,12 @@ def _ensure_mandatory_tables(spark, config):
     return tables
 
 
-def _build_active_repositories_df(silver_events):
+def _build_active_repositories_df(repository_activity_df):
     from pyspark.sql import functions as F
 
     return (
-        silver_events.select(
-            F.to_date("created_at").alias("event_date"),
-            F.col("repo_id"),
-        )
-        .groupBy("event_date")
-        .agg(F.countDistinct("repo_id").cast("bigint").alias("active_repository_count"))
+        repository_activity_df.groupBy("event_date")
+        .agg(F.count(F.lit(1)).cast("bigint").alias("active_repository_count"))
         .orderBy("event_date")
     )
 
@@ -247,7 +247,7 @@ def _build_repository_activity_df(silver_events):
 
 
 def _build_contributor_concentration_df(silver_events):
-    from pyspark.sql import Window, functions as F
+    from pyspark.sql import functions as F
 
     actor_daily = (
         silver_events.select(
@@ -258,16 +258,20 @@ def _build_contributor_concentration_df(silver_events):
         .groupBy("event_date", "repo_id", "actor_id")
         .agg(F.count(F.lit(1)).cast("double").alias("actor_events"))
     )
-    repo_window = Window.partitionBy("event_date", "repo_id")
-    shares = actor_daily.withColumn(
-        "share",
-        F.col("actor_events") / F.sum("actor_events").over(repo_window),
-    )
     return (
-        shares.groupBy("event_date", "repo_id")
+        actor_daily.groupBy("event_date", "repo_id")
         .agg(
-            F.max("share").cast("double").alias("top_contributor_share"),
-            F.sum(F.col("share") * F.col("share")).cast("double").alias("contributor_hhi"),
+            F.sum("actor_events").alias("total_events"),
+            F.max("actor_events").alias("max_actor_events"),
+            F.sum(F.col("actor_events") * F.col("actor_events")).alias("sum_sq_events"),
+        )
+        .select(
+            "event_date",
+            "repo_id",
+            (F.col("max_actor_events") / F.col("total_events")).cast("double").alias("top_contributor_share"),
+            (F.col("sum_sq_events") / (F.col("total_events") * F.col("total_events")))
+            .cast("double")
+            .alias("contributor_hhi"),
         )
         .orderBy("event_date", "repo_id")
     )
@@ -289,80 +293,135 @@ def prepare_mandatory_tables(spark, config, *, expected_events=None):
     catalog_name = config["iceberg"]["catalog_name"]
     silver_events = spark.table(_qualified_table(catalog_name, "silver", "events"))
 
+    repo_activity_df = _build_repository_activity_df(silver_events).persist(StorageLevel.DISK_ONLY)
     frames = {
-        "active_repositories_daily": _build_active_repositories_df(silver_events).persist(StorageLevel.DISK_ONLY),
+        "repository_activity_daily": repo_activity_df,
+        "active_repositories_daily": _build_active_repositories_df(repo_activity_df).persist(StorageLevel.DISK_ONLY),
         "temporal_activity": _build_temporal_activity_df(silver_events).persist(StorageLevel.DISK_ONLY),
-        "repository_activity_daily": _build_repository_activity_df(silver_events).persist(StorageLevel.DISK_ONLY),
         "contributor_concentration_daily": _build_contributor_concentration_df(silver_events).persist(
             StorageLevel.DISK_ONLY
         ),
     }
 
     try:
-        expected_counts = {}
-        expected_event_totals = {}
+        # Single-pass validation + reconciliation summary per persisted frame (4 actions total).
+        repo_stats = (
+            frames["repository_activity_daily"]
+            .agg(
+                F.count(F.lit(1)).cast("bigint").alias("row_count"),
+                F.coalesce(F.sum("event_count"), F.lit(0)).cast("bigint").alias("total_events"),
+                F.sum(
+                    F.when(
+                        F.col("event_date").isNull()
+                        | F.col("repo_id").isNull()
+                        | (F.col("event_count") <= 0)
+                        | (F.col("unique_contributors") <= 0),
+                        F.lit(1),
+                    ).otherwise(F.lit(0))
+                )
+                .cast("bigint")
+                .alias("invalid_rows"),
+            )
+            .first()
+        )
+        active_stats = (
+            frames["active_repositories_daily"]
+            .agg(
+                F.count(F.lit(1)).cast("bigint").alias("row_count"),
+                F.coalesce(F.sum("active_repository_count"), F.lit(0)).cast("bigint").alias("active_repo_sum"),
+                F.sum(
+                    F.when(
+                        F.col("event_date").isNull() | (F.col("active_repository_count") <= 0),
+                        F.lit(1),
+                    ).otherwise(F.lit(0))
+                )
+                .cast("bigint")
+                .alias("invalid_rows"),
+            )
+            .first()
+        )
+        temporal_stats = (
+            frames["temporal_activity"]
+            .agg(
+                F.count(F.lit(1)).cast("bigint").alias("row_count"),
+                F.coalesce(F.sum("event_count"), F.lit(0)).cast("bigint").alias("total_events"),
+                F.sum(
+                    F.when(
+                        F.col("event_date").isNull()
+                        | F.col("event_hour").isNull()
+                        | (F.col("event_hour") < 0)
+                        | (F.col("event_hour") > 23)
+                        | F.col("event_type").isNull()
+                        | (F.length(F.trim("event_type")) == 0),
+                        F.lit(1),
+                    ).otherwise(F.lit(0))
+                )
+                .cast("bigint")
+                .alias("invalid_rows"),
+            )
+            .first()
+        )
+        conc_stats = (
+            frames["contributor_concentration_daily"]
+            .agg(
+                F.count(F.lit(1)).cast("bigint").alias("row_count"),
+                F.sum(
+                    F.when(F.col("event_date").isNull() | F.col("repo_id").isNull(), F.lit(1)).otherwise(F.lit(0))
+                )
+                .cast("bigint")
+                .alias("invalid_keys"),
+                F.sum(
+                    F.when(
+                        F.col("top_contributor_share").isNull()
+                        | F.col("contributor_hhi").isNull()
+                        | F.isnan("top_contributor_share")
+                        | F.isnan("contributor_hhi")
+                        | (F.col("top_contributor_share") <= 0.0)
+                        | (F.col("top_contributor_share") > 1.000001)
+                        | (F.col("contributor_hhi") <= 0.0)
+                        | (F.col("contributor_hhi") > 1.000001),
+                        F.lit(1),
+                    ).otherwise(F.lit(0))
+                )
+                .cast("bigint")
+                .alias("invalid_bounds"),
+            )
+            .first()
+        )
 
-        for entity, frame in frames.items():
-            count = frame.count()
-            if not count:
+        expected_counts = {
+            "active_repositories_daily": int(active_stats["row_count"]),
+            "temporal_activity": int(temporal_stats["row_count"]),
+            "repository_activity_daily": int(repo_stats["row_count"]),
+            "contributor_concentration_daily": int(conc_stats["row_count"]),
+        }
+        for entity in MANDATORY_ENTITIES:
+            if not expected_counts[entity]:
                 raise ValueError(f"No rows produced for gold.{entity}")
-            expected_counts[entity] = count
 
-        if frames["active_repositories_daily"].where(
-            F.col("event_date").isNull() | (F.col("active_repository_count") <= 0)
-        ).count():
+        if int(active_stats["invalid_rows"] or 0):
             raise ValueError("Invalid rows detected in gold.active_repositories_daily")
-
-        if frames["temporal_activity"].where(
-            F.col("event_date").isNull()
-            | F.col("event_hour").isNull()
-            | (F.col("event_hour") < 0)
-            | (F.col("event_hour") > 23)
-            | F.col("event_type").isNull()
-            | (F.length(F.trim("event_type")) == 0)
-        ).count():
+        if int(temporal_stats["invalid_rows"] or 0):
             raise ValueError("Invalid rows detected in gold.temporal_activity")
-
-        if frames["repository_activity_daily"].where(
-            F.col("event_date").isNull()
-            | F.col("repo_id").isNull()
-            | (F.col("event_count") <= 0)
-            | (F.col("unique_contributors") <= 0)
-        ).count():
+        if int(repo_stats["invalid_rows"] or 0):
             raise ValueError("Invalid rows detected in gold.repository_activity_daily")
-
-        if frames["contributor_concentration_daily"].where(
-            F.col("event_date").isNull() | F.col("repo_id").isNull()
-        ).count():
+        if int(conc_stats["invalid_keys"] or 0):
             raise ValueError("Invalid rows detected in gold.contributor_concentration_daily")
-
-        if frames["contributor_concentration_daily"].where(
-            F.col("top_contributor_share").isNull()
-            | F.col("contributor_hhi").isNull()
-            | F.isnan("top_contributor_share")
-            | F.isnan("contributor_hhi")
-            | (F.col("top_contributor_share") <= 0.0)
-            | (F.col("top_contributor_share") > 1.000001)
-            | (F.col("contributor_hhi") <= 0.0)
-            | (F.col("contributor_hhi") > 1.000001)
-        ).count():
+        if int(conc_stats["invalid_bounds"] or 0):
             raise ValueError("Out-of-bounds share or HHI detected in gold.contributor_concentration_daily")
 
-        # Cross-table reconciliation invariants against silver.events
-        for entity in ("temporal_activity", "repository_activity_daily"):
-            total = int(frames[entity].agg(F.coalesce(F.sum("event_count"), F.lit(0))).first()[0])
-            expected_event_totals[entity] = total
+        expected_event_totals = {
+            "temporal_activity": int(temporal_stats["total_events"]),
+            "repository_activity_daily": int(repo_stats["total_events"]),
+        }
+        for entity, total in expected_event_totals.items():
             if expected_events is not None and total != expected_events:
                 raise ValueError(
                     f"Gold reconciliation mismatch for gold.{entity}: "
                     f"silver.events={expected_events}, gold.{entity}={total}"
                 )
 
-        active_repo_sum = int(
-            frames["active_repositories_daily"]
-            .agg(F.coalesce(F.sum("active_repository_count"), F.lit(0)))
-            .first()[0]
-        )
+        active_repo_sum = int(active_stats["active_repo_sum"])
         if active_repo_sum != expected_counts["repository_activity_daily"]:
             raise ValueError(
                 "Gold reconciliation mismatch: "

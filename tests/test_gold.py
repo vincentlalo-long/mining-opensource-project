@@ -23,6 +23,7 @@ from gh_ecosystem.gold.metrics import (
     compute_contributor_concentration_daily,
     compute_repository_activity_daily,
     compute_temporal_activity,
+    prepare_mandatory_tables,
 )
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, load_config, read_csv
 
@@ -268,9 +269,10 @@ class GoldUnitTests(unittest.TestCase):
                  patch(
                      "gh_ecosystem.gold.driver.prepare_mandatory_tables",
                      side_effect=RuntimeError("mandatory validation failed"),
-                 ):
+                 ) as mock_prepare_mandatory:
                 with self.assertRaisesRegex(RuntimeError, "mandatory validation failed"):
                     gold_driver.build_gold(config_path, spark=spark)
+            mock_prepare_mandatory.assert_called_once_with(spark, config, expected_events=10)
             community_frame.unpersist.assert_called_once()
             aggregated.unpersist.assert_called_once()
 
@@ -660,6 +662,40 @@ class GoldSparkTests(unittest.TestCase):
         ):
             self.assertEqual(set(cleaned["mandatory_tables"][entity]["partitions"]), {"2024-01-01"}, msg=entity)
             self.assertEqual(self.spark.table(f"gh_ecosystem.gold.{entity}.partitions").count(), 1, msg=entity)
+
+    def test_mandatory_reconciliation_failure_preserves_all_gold_snapshots(self):
+        d1 = datetime(2024, 1, 1, 10, 0, tzinfo=timezone.utc)
+        ing = datetime(2024, 1, 1, 11, 0, tzinfo=timezone.utc)
+        src = "https://data.gharchive.org/2024-01-01-10.json.gz"
+        self.seed_silver([
+            ("e1", "PushEvent", 1, 10, None, d1, "{}", ing, src),
+            ("e2", "IssuesEvent", 2, 10, None, d1, "{}", ing, src),
+        ])
+        gold_driver.build_gold(self.config_path, spark=self.spark)
+
+        # Add a new event so a commit would change every Gold table, then force a real
+        # reconciliation mismatch inside prepare_mandatory_tables (exercising its except/unpersist path).
+        self.seed_silver([
+            ("e3", "WatchEvent", 3, 20, None, d1, "{}", ing, src),
+        ])
+        with patch(
+            "gh_ecosystem.gold.driver.prepare_mandatory_tables",
+            side_effect=lambda spk, cfg, *, expected_events=None: prepare_mandatory_tables(
+                spk, cfg, expected_events=(expected_events or 0) + 1
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "Gold reconciliation mismatch"):
+                gold_driver.build_gold(self.config_path, spark=self.spark)
+
+        # All 8 previous Gold snapshots remain untouched (still reflecting the original 2 events / 1 repo).
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.event_volume_daily").count(), 2)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.community_development_daily").count(), 1)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.issue_pr_relationships_daily").count(), 0)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.repository_growth_daily").count(), 1)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.active_repositories_daily").count(), 1)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.temporal_activity").count(), 2)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.repository_activity_daily").count(), 1)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.contributor_concentration_daily").count(), 1)
 
 
 if __name__ == "__main__":
