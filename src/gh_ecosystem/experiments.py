@@ -284,7 +284,34 @@ def run_noop_experiment(config, config_path):
     )
 
 
+def run_storage_scan_experiment(config, config_path):
+    """Run EXP-001: Raw JSON vs Parquet/Iceberg storage, scan, and query benchmark."""
+    from gh_ecosystem.bench_storage_scan import run_storage_scan_benchmark
+
+    payload = run_storage_scan_benchmark(config, config_path)
+    if isinstance(payload, ExperimentResult):
+        return payload
+    return ExperimentResult(
+        source_file=payload["source_file"],
+        measurements=tuple(
+            Measurement(
+                metric=m["metric"],
+                value=m["value"],
+                unit=m["unit"],
+                source_file=m.get("source_file"),
+            )
+            for m in payload["measurements"]
+        ),
+        summary=payload.get("summary", ""),
+    )
+
+
 EXPERIMENTS = {
+    "EXP-001": ExperimentSpec(
+        experiment_id="EXP-001",
+        description="Raw JSON vs Parquet/Iceberg storage, scan and analytical query benchmark",
+        runner=run_storage_scan_experiment,
+    ),
     "EXP-002": ExperimentSpec(
         experiment_id="EXP-002",
         description="Real no-op harness verification",

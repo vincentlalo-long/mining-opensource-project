@@ -56,6 +56,15 @@ JOB_SPECS = {
         "supports_hour": False,
         "recorder": record_gold_evidence,
     },
+    "exp-001": {
+        "script": "jobs/run_exp_001.py",
+        "runtime_script": "run_exp_001.py",
+        "marker": "EXP001_RESULT=",
+        "evidence_section": None,
+        "needs_manifest": True,
+        "supports_hour": False,
+        "recorder": None,
+    },
     "exp-022": {
         "script": "jobs/run_exp_022.py",
         "runtime_script": "run_exp_022.py",
