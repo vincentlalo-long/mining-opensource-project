@@ -1,5 +1,7 @@
 """Record reproducible experiment measurements in an append-only CSV."""
 
+from __future__ import annotations
+
 import argparse
 import csv
 import errno
@@ -20,6 +22,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, load_config, utc_now
+from gh_ecosystem.partition_experiment import run_partition_experiment
 from gh_ecosystem.spark_submit import host_path
 
 
@@ -40,6 +43,8 @@ class ExperimentResult:
     source_file: str
     measurements: Sequence[Measurement]
     summary: str = ""
+    run_id: str | None = None
+    recorded_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -285,6 +290,11 @@ EXPERIMENTS = {
         description="Real no-op harness verification",
         runner=run_noop_experiment,
     ),
+    "EXP-022": ExperimentSpec(
+        experiment_id="EXP-022",
+        description="Partition layout A/B (day vs day+event_type) and Iceberg compaction benchmark (#22)",
+        runner=run_partition_experiment,
+    ),
 }
 
 
@@ -309,7 +319,14 @@ def run_experiment(experiment_id, config_path, *, registry=None):
     result = spec.runner(config, Path(config_path))
     if not isinstance(result, ExperimentResult):
         raise ValueError(f"Experiment {experiment_id!r} returned {type(result).__name__}, expected ExperimentResult")
-    return record_measurements(experiment_id, config, config_path, result)
+    return record_measurements(
+        experiment_id,
+        config,
+        config_path,
+        result,
+        run_id=result.run_id,
+        recorded_at=result.recorded_at,
+    )
 
 
 def main(argv=None):
@@ -330,4 +347,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # Prevent double-import class identity mismatches when run via `python -m gh_ecosystem.experiments`.
+    if hasattr(sys.modules.get(__name__), "ExperimentResult"):
+        sys.modules["gh_ecosystem.experiments"] = sys.modules[__name__]
     raise SystemExit(main())

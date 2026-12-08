@@ -1,0 +1,808 @@
+{
+  "status": "success",
+  "experiment_id": "EXP-022",
+  "run_id": "c2418a71-230f-4906-8772-dbfb5dbde11f",
+  "recorded_at": "2026-12-08T08:49:31.820912Z",
+  "source_table": "gh_ecosystem.silver.events",
+  "scope": {
+    "event_count": 468585,
+    "day_count": 2,
+    "event_type_count": 15,
+    "min_date": "2024-01-01",
+    "max_date": "2024-01-02",
+    "days": [
+      "2024-01-01",
+      "2024-01-02"
+    ],
+    "write_tasks": 32,
+    "timed_runs": 3,
+    "target_day": "2024-01-01",
+    "target_day_events": 300100,
+    "dominant_event_type": "PushEvent",
+    "dominant_event_count": 211021,
+    "selective_event_type": "ForkEvent",
+    "selective_event_count": 1520
+  },
+  "tables": {
+    "day": "gh_ecosystem.experiments.exp_022_day",
+    "day_type": "gh_ecosystem.experiments.exp_022_day_type"
+  },
+  "builds": {
+    "day": {
+      "table": "gh_ecosystem.experiments.exp_022_day",
+      "partition_spec": "days(created_at)",
+      "write_tasks": 32,
+      "build_seconds": 22.752457156000673
+    },
+    "day_type": {
+      "table": "gh_ecosystem.experiments.exp_022_day_type",
+      "partition_spec": "days(created_at), event_type",
+      "write_tasks": 32,
+      "build_seconds": 47.67817465799999
+    }
+  },
+  "compactions": {
+    "day": {
+      "compaction_seconds": 11.610091542000191,
+      "target_file_size_bytes": 134217728,
+      "rewritten_data_files_count": 64,
+      "added_data_files_count": 2,
+      "rewritten_bytes_count": 158886603
+    },
+    "day_type": {
+      "compaction_seconds": 19.82992432699939,
+      "target_file_size_bytes": 134217728,
+      "rewritten_data_files_count": 958,
+      "added_data_files_count": 30,
+      "rewritten_bytes_count": 145266955
+    }
+  },
+  "states": {
+    "day_raw": {
+      "table": "gh_ecosystem.experiments.exp_022_day",
+      "layout": "day",
+      "compacted": false,
+      "files": {
+        "partition_count": 2,
+        "file_count": 64,
+        "total_records": 468585,
+        "total_bytes": 158886603,
+        "avg_file_bytes": 2482603.171875,
+        "min_file_bytes": 1392017,
+        "max_file_bytes": 3636209,
+        "small_file_threshold_bytes": 1048576,
+        "small_file_count": 0,
+        "small_file_ratio": 0.0,
+        "min_partition_bytes": 47287790,
+        "max_partition_bytes": 111598813,
+        "partition_skew_ratio": 1.4047605133832461,
+        "max_partition_share": 0.7023802566916231,
+        "largest_partitions": [
+          {
+            "partition": "day=2024-01-01",
+            "file_count": 32,
+            "total_bytes": 111598813,
+            "record_count": 300100
+          },
+          {
+            "partition": "day=2024-01-02",
+            "file_count": 32,
+            "total_bytes": 47287790,
+            "record_count": 168485
+          }
+        ],
+        "smallest_partitions": [
+          {
+            "partition": "day=2024-01-02",
+            "file_count": 32,
+            "total_bytes": 47287790,
+            "record_count": 168485
+          },
+          {
+            "partition": "day=2024-01-01",
+            "file_count": 32,
+            "total_bytes": 111598813,
+            "record_count": 300100
+          }
+        ]
+      },
+      "queries": {
+        "q_day_all": {
+          "files_scanned": 32,
+          "skipped_files": 32,
+          "scan_bytes": 111598813,
+          "partition_matched_files": 32,
+          "partition_matched_bytes": 111598813,
+          "rows_returned": 15,
+          "top_result_events": 300100,
+          "latency_seconds": 1.777006363999135,
+          "min_latency_seconds": 1.5647811670005467,
+          "max_latency_seconds": 2.028722101999847,
+          "all_latencies_seconds": [
+            1.777006363999135,
+            1.5647811670005467,
+            2.028722101999847
+          ],
+          "spark_scan_metrics": {
+            "numDeletes": 0,
+            "skippedDeleteFiles": 0,
+            "skippedDataFiles": 32,
+            "totalDataManifest": 1,
+            "totalPlanningDuration": 13,
+            "totalDataFileSize": 111598813,
+            "indexedDeleteFiles": 0,
+            "scannedDeleteManifests": 0,
+            "positionalDeleteFiles": 0,
+            "resultDeleteFiles": 0,
+            "numSplits": 32,
+            "numOutputRows": 300100,
+            "totalDeleteFileSize": 0,
+            "scannedDataManifests": 1,
+            "skippedDeleteManifests": 0,
+            "totalDeleteManifests": 0,
+            "equalityDeleteFiles": 0,
+            "resultDataFiles": 32,
+            "skippedDataManifests": 0
+          },
+          "plan_excerpt": "BatchScan gh_ecosystem.experiments.exp_022_day[event_type#1027, repo_id#1029L, created_at#1031] gh_ecosystem.experiments.exp_022_day (branch=null) [filters=created_at >= 1704067200000000, created_at < 1704153600000000, groupedBy=] RuntimeFilters: []\n---\n*(4) Sort [event_type#1027 ASC NULLS FIRST], true, 0\n+- AQEShuffleRead coalesced\n   +- ShuffleQueryStage 2\n      +- Exchange rangepartitioning(event_type#1027 ASC NULLS FIRST, 32), ENSURE_REQUIREMENTS, [plan_id=959]\n         +- *(3) HashAggregate(keys=[event_type#1027], functions=[count(1), count(distinct repo_id#1029L)], output=[event_type#1027, event_count#1061L, active_repos#1062L])\n            +- AQEShuffleRead coalesced\n               +- ShuffleQueryStage 1\n                  +- Exchange hashpartitioning(event_type#1027, 32), ENSURE_REQUIREMENTS, [plan_id=929]\n                     +- *(2) HashAggregate(keys=[event_type#1027], functions=[merge_count(1), partial_count(distinct repo_id#1029L)], output=[event_type#1027, count#1071L, count#1074L])\n                        +- *(2) HashAggregate(keys=[event_type#1027, repo_id#1029L], functions=[merge_count(1)], output=[event_type#1027, repo_id#1029L, count#1071L])\n                           +- AQEShuffleRead coalesced\n                              +- ShuffleQueryStage 0\n                                 +- Exchange hashpartitioning(event_type#1027, repo_id#1029L, 32), ENSURE_REQUIREMENTS, [plan_id=889]\n                                  "
+        },
+        "q_day_selective_type": {
+          "files_scanned": 32,
+          "skipped_files": 32,
+          "scan_bytes": 111598813,
+          "partition_matched_files": 32,
+          "partition_matched_bytes": 111598813,
+          "rows_returned": 50,
+          "top_result_events": 146,
+          "latency_seconds": 1.5841435619995536,
+          "min_latency_seconds": 1.4707045369996194,
+          "max_latency_seconds": 1.5986860459997843,
+          "all_latencies_seconds": [
+            1.5841435619995536,
+            1.4707045369996194,
+            1.5986860459997843
+          ],
+          "spark_scan_metrics": {
+            "numDeletes": 0,
+            "skippedDeleteFiles": 0,
+            "skippedDataFiles": 32,
+            "totalDataManifest": 1,
+            "totalPlanningDuration": 11,
+            "totalDataFileSize": 111598813,
+            "indexedDeleteFiles": 0,
+            "scannedDeleteManifests": 0,
+            "positionalDeleteFiles": 0,
+            "resultDeleteFiles": 0,
+            "numSplits": 32,
+            "numOutputRows": 300100,
+            "totalDeleteFileSize": 0,
+            "scannedDataManifests": 1,
+            "skippedDeleteManifests": 0,
+            "totalDeleteManifests": 0,
+            "equalityDeleteFiles": 0,
+            "resultDataFiles": 32,
+            "skippedDataManifests": 0
+          },
+          "plan_excerpt": "BatchScan gh_ecosystem.experiments.exp_022_day[event_type#1244, actor_id#1245L, repo_id#1246L, created_at#1248] gh_ecosystem.experiments.exp_022_day (branch=null) [filters=created_at >= 1704067200000000, created_at < 1704153600000000, event_type = 'ForkEvent', groupedBy=] RuntimeFilters: []\n---\nTakeOrderedAndProject(limit=50, orderBy=[event_count#1278L DESC NULLS LAST,repo_id#1246L ASC NULLS FIRST], output=[repo_id#1246L,event_count#1278L,unique_contributors#1279L])\n+- *(3) HashAggregate(keys=[repo_id#1246L], functions=[count(1), count(distinct actor_id#1245L)], output=[repo_id#1246L, event_count#1278L, unique_contributors#1279L])\n   +- AQEShuffleRead coalesced\n      +- ShuffleQueryStage 1\n         +- Exchange hashpartitioning(repo_id#1246L, 32), ENSURE_REQUIREMENTS, [plan_id=1407]\n            +- *(2) HashAggregate(keys=[repo_id#1246L], functions=[merge_count(1), partial_count(distinct actor_id#1245L)], output=[repo_id#1246L, count#1289L, count#1292L])\n               +- *(2) HashAggregate(keys=[repo_id#1246L, actor_id#1245L], functions=[merge_count(1)], output=[repo_id#1246L, actor_id#1245L, count#1289L])\n                  +- AQEShuffleRead coalesced\n                     +- ShuffleQueryStage 0\n                        +- Exchange hashpartitioning(repo_id#1246L, actor_id#1245L, 32), ENSURE_REQUIREMENTS, [plan_id=1373]\n                           +- *(1) HashAggregate(keys=[repo_id#1246L, actor_id#1245L], functions=[partial_count(1)], output=[repo_id#1246L, actor_id#1245L, co"
+        },
+        "q_day_dominant_type": {
+          "files_scanned": 32,
+          "skipped_files": 32,
+          "scan_bytes": 111598813,
+          "partition_matched_files": 32,
+          "partition_matched_bytes": 111598813,
+          "rows_returned": 50,
+          "top_result_events": 83735,
+          "latency_seconds": 1.3555610919993342,
+          "min_latency_seconds": 1.3097069680006825,
+          "max_latency_seconds": 1.5019722890001503,
+          "all_latencies_seconds": [
+            1.3555610919993342,
+            1.3097069680006825,
+            1.5019722890001503
+          ],
+          "spark_scan_metrics": {
+            "numDeletes": 0,
+            "skippedDeleteFiles": 0,
+            "skippedDataFiles": 32,
+            "totalDataManifest": 1,
+            "totalPlanningDuration": 21,
+            "totalDataFileSize": 111598813,
+            "indexedDeleteFiles": 0,
+            "scannedDeleteManifests": 0,
+            "positionalDeleteFiles": 0,
+            "resultDeleteFiles": 0,
+            "numSplits": 32,
+            "numOutputRows": 300100,
+            "totalDeleteFileSize": 0,
+            "scannedDataManifests": 1,
+            "skippedDeleteManifests": 0,
+            "totalDeleteManifests": 0,
+            "equalityDeleteFiles": 0,
+            "resultDataFiles": 32,
+            "skippedDataManifests": 0
+          },
+          "plan_excerpt": "BatchScan gh_ecosystem.experiments.exp_022_day[event_type#1460, actor_id#1461L, repo_id#1462L, created_at#1464] gh_ecosystem.experiments.exp_022_day (branch=null) [filters=created_at >= 1704067200000000, created_at < 1704153600000000, event_type = 'PushEvent', groupedBy=] RuntimeFilters: []\n---\nTakeOrderedAndProject(limit=50, orderBy=[event_count#1494L DESC NULLS LAST,repo_id#1462L ASC NULLS FIRST], output=[repo_id#1462L,event_count#1494L,unique_contributors#1495L])\n+- *(3) HashAggregate(keys=[repo_id#1462L], functions=[count(1), count(distinct actor_id#1461L)], output=[repo_id#1462L, event_count#1494L, unique_contributors#1495L])\n   +- AQEShuffleRead coalesced\n      +- ShuffleQueryStage 1\n         +- Exchange hashpartitioning(repo_id#1462L, 32), ENSURE_REQUIREMENTS, [plan_id=1859]\n            +- *(2) HashAggregate(keys=[repo_id#1462L], functions=[merge_count(1), partial_count(distinct actor_id#1461L)], output=[repo_id#1462L, count#1505L, count#1508L])\n               +- *(2) HashAggregate(keys=[repo_id#1462L, actor_id#1461L], functions=[merge_count(1)], output=[repo_id#1462L, actor_id#1461L, count#1505L])\n                  +- AQEShuffleRead coalesced\n                     +- ShuffleQueryStage 0\n                        +- Exchange hashpartitioning(repo_id#1462L, actor_id#1461L, 32), ENSURE_REQUIREMENTS, [plan_id=1825]\n                           +- *(1) HashAggregate(keys=[repo_id#1462L, actor_id#1461L], functions=[partial_count(1)], output=[repo_id#1462L, actor_id#1461L, co"
+        }
+      }
+    },
+    "day_compacted": {
+      "table": "gh_ecosystem.experiments.exp_022_day",
+      "layout": "day",
+      "compacted": true,
+      "files": {
+        "partition_count": 2,
+        "file_count": 2,
+        "total_records": 468585,
+        "total_bytes": 156844853,
+        "avg_file_bytes": 78422426.5,
+        "min_file_bytes": 46608833,
+        "max_file_bytes": 110236020,
+        "small_file_threshold_bytes": 1048576,
+        "small_file_count": 0,
+        "small_file_ratio": 0.0,
+        "min_partition_bytes": 46608833,
+        "max_partition_bytes": 110236020,
+        "partition_skew_ratio": 1.4056695886603305,
+        "max_partition_share": 0.7028347943301653,
+        "largest_partitions": [
+          {
+            "partition": "day=2024-01-01",
+            "file_count": 1,
+            "total_bytes": 110236020,
+            "record_count": 300100
+          },
+          {
+            "partition": "day=2024-01-02",
+            "file_count": 1,
+            "total_bytes": 46608833,
+            "record_count": 168485
+          }
+        ],
+        "smallest_partitions": [
+          {
+            "partition": "day=2024-01-02",
+            "file_count": 1,
+            "total_bytes": 46608833,
+            "record_count": 168485
+          },
+          {
+            "partition": "day=2024-01-01",
+            "file_count": 1,
+            "total_bytes": 110236020,
+            "record_count": 300100
+          }
+        ]
+      },
+      "queries": {
+        "q_day_all": {
+          "files_scanned": 1,
+          "skipped_files": 1,
+          "scan_bytes": 110236020,
+          "partition_matched_files": 1,
+          "partition_matched_bytes": 110236020,
+          "rows_returned": 15,
+          "top_result_events": 300100,
+          "latency_seconds": 0.5908533640003952,
+          "min_latency_seconds": 0.5235416220002662,
+          "max_latency_seconds": 0.718708461999995,
+          "all_latencies_seconds": [
+            0.5235416220002662,
+            0.5908533640003952,
+            0.718708461999995
+          ],
+          "spark_scan_metrics": {
+            "numDeletes": 0,
+            "skippedDeleteFiles": 0,
+            "skippedDataFiles": 1,
+            "totalDataManifest": 2,
+            "totalPlanningDuration": 32,
+            "totalDataFileSize": 110236020,
+            "indexedDeleteFiles": 0,
+            "scannedDeleteManifests": 0,
+            "positionalDeleteFiles": 0,
+            "resultDeleteFiles": 0,
+            "numSplits": 1,
+            "numOutputRows": 300100,
+            "totalDeleteFileSize": 0,
+            "scannedDataManifests": 1,
+            "skippedDeleteManifests": 0,
+            "totalDeleteManifests": 0,
+            "equalityDeleteFiles": 0,
+            "resultDataFiles": 1,
+            "skippedDataManifests": 1
+          },
+          "plan_excerpt": "BatchScan gh_ecosystem.experiments.exp_022_day[event_type#1915, repo_id#1917L, created_at#1919] gh_ecosystem.experiments.exp_022_day (branch=null) [filters=created_at >= 1704067200000000, created_at < 1704153600000000, groupedBy=] RuntimeFilters: []\n---\n*(4) Sort [event_type#1915 ASC NULLS FIRST], true, 0\n+- AQEShuffleRead coalesced\n   +- ShuffleQueryStage 2\n      +- Exchange rangepartitioning(event_type#1915 ASC NULLS FIRST, 32), ENSURE_REQUIREMENTS, [plan_id=2521]\n         +- *(3) HashAggregate(keys=[event_type#1915], functions=[count(1), count(distinct repo_id#1917L)], output=[event_type#1915, event_count#1949L, active_repos#1950L])\n            +- AQEShuffleRead coalesced\n               +- ShuffleQueryStage 1\n                  +- Exchange hashpartitioning(event_type#1915, 32), ENSURE_REQUIREMENTS, [plan_id=2491]\n                     +- *(2) HashAggregate(keys=[event_type#1915], functions=[merge_count(1), partial_count(distinct repo_id#1917L)], output=[event_type#1915, count#1959L, count#1962L])\n                        +- *(2) HashAggregate(keys=[event_type#1915, repo_id#1917L], functions=[merge_count(1)], output=[event_type#1915, repo_id#1917L, count#1959L])\n                           +- AQEShuffleRead coalesced\n                              +- ShuffleQueryStage 0\n                                 +- Exchange hashpartitioning(event_type#1915, repo_id#1917L, 32), ENSURE_REQUIREMENTS, [plan_id=2451]\n                               "
+        },
+        "q_day_selective_type": {
+          "files_scanned": 1,
+          "skipped_files": 1,
+          "scan_bytes": 110236020,
+          "partition_matched_files": 1,
+          "partition_matched_bytes": 110236020,
+          "rows_returned": 50,
+          "top_result_events": 146,
+          "latency_seconds": 0.24722630199994455,
+          "min_latency_seconds": 0.19250209600068047,
+          "max_latency_seconds": 0.3508903210004064,
+          "all_latencies_seconds": [
+            0.3508903210004064,
+            0.19250209600068047,
+            0.24722630199994455
+          ],
+          "spark_scan_metrics": {
+            "numDeletes": 0,
+            "skippedDeleteFiles": 0,
+            "skippedDataFiles": 1,
+            "totalDataManifest": 2,
+            "totalPlanningDuration": 8,
+            "totalDataFileSize": 110236020,
+            "indexedDeleteFiles": 0,
+            "scannedDeleteManifests": 0,
+            "positionalDeleteFiles": 0,
+            "resultDeleteFiles": 0,
+            "numSplits": 1,
+            "numOutputRows": 300100,
+            "totalDeleteFileSize": 0,
+            "scannedDataManifests": 1,
+            "skippedDeleteManifests": 0,
+            "totalDeleteManifests": 0,
+            "equalityDeleteFiles": 0,
+            "resultDataFiles": 1,
+            "skippedDataManifests": 1
+          },
+          "plan_excerpt": "BatchScan gh_ecosystem.experiments.exp_022_day[event_type#2132, actor_id#2133L, repo_id#2134L, created_at#2136] gh_ecosystem.experiments.exp_022_day (branch=null) [filters=created_at >= 1704067200000000, created_at < 1704153600000000, event_type = 'ForkEvent', groupedBy=] RuntimeFilters: []\n---\nTakeOrderedAndProject(limit=50, orderBy=[event_count#2166L DESC NULLS LAST,repo_id#2134L ASC NULLS FIRST], output=[repo_id#2134L,event_count#2166L,unique_contributors#2167L])\n+- *(3) HashAggregate(keys=[repo_id#2134L], functions=[count(1), count(distinct actor_id#2133L)], output=[repo_id#2134L, event_count#2166L, unique_contributors#2167L])\n   +- AQEShuffleRead coalesced\n      +- ShuffleQueryStage 1\n         +- Exchange hashpartitioning(repo_id#2134L, 32), ENSURE_REQUIREMENTS, [plan_id=2969]\n            +- *(2) HashAggregate(keys=[repo_id#2134L], functions=[merge_count(1), partial_count(distinct actor_id#2133L)], output=[repo_id#2134L, count#2177L, count#2180L])\n               +- *(2) HashAggregate(keys=[repo_id#2134L, actor_id#2133L], functions=[merge_count(1)], output=[repo_id#2134L, actor_id#2133L, count#2177L])\n                  +- AQEShuffleRead coalesced\n                     +- ShuffleQueryStage 0\n                        +- Exchange hashpartitioning(repo_id#2134L, actor_id#2133L, 32), ENSURE_REQUIREMENTS, [plan_id=2935]\n                           +- *(1) HashAggregate(keys=[repo_id#2134L, actor_id#2133L], functions=[partial_count(1)], output=[repo_id#2134L, actor_id#2133L, co"
+        },
+        "q_day_dominant_type": {
+          "files_scanned": 1,
+          "skipped_files": 1,
+          "scan_bytes": 110236020,
+          "partition_matched_files": 1,
+          "partition_matched_bytes": 110236020,
+          "rows_returned": 50,
+          "top_result_events": 83735,
+          "latency_seconds": 0.8321510420000777,
+          "min_latency_seconds": 0.4323671109996212,
+          "max_latency_seconds": 1.0234565539994946,
+          "all_latencies_seconds": [
+            1.0234565539994946,
+            0.4323671109996212,
+            0.8321510420000777
+          ],
+          "spark_scan_metrics": {
+            "numDeletes": 0,
+            "skippedDeleteFiles": 0,
+            "skippedDataFiles": 1,
+            "totalDataManifest": 2,
+            "totalPlanningDuration": 6,
+            "totalDataFileSize": 110236020,
+            "indexedDeleteFiles": 0,
+            "scannedDeleteManifests": 0,
+            "positionalDeleteFiles": 0,
+            "resultDeleteFiles": 0,
+            "numSplits": 1,
+            "numOutputRows": 300100,
+            "totalDeleteFileSize": 0,
+            "scannedDataManifests": 1,
+            "skippedDeleteManifests": 0,
+            "totalDeleteManifests": 0,
+            "equalityDeleteFiles": 0,
+            "resultDataFiles": 1,
+            "skippedDataManifests": 1
+          },
+          "plan_excerpt": "BatchScan gh_ecosystem.experiments.exp_022_day[event_type#2348, actor_id#2349L, repo_id#2350L, created_at#2352] gh_ecosystem.experiments.exp_022_day (branch=null) [filters=created_at >= 1704067200000000, created_at < 1704153600000000, event_type = 'PushEvent', groupedBy=] RuntimeFilters: []\n---\nTakeOrderedAndProject(limit=50, orderBy=[event_count#2382L DESC NULLS LAST,repo_id#2350L ASC NULLS FIRST], output=[repo_id#2350L,event_count#2382L,unique_contributors#2383L])\n+- *(3) HashAggregate(keys=[repo_id#2350L], functions=[count(1), count(distinct actor_id#2349L)], output=[repo_id#2350L, event_count#2382L, unique_contributors#2383L])\n   +- AQEShuffleRead coalesced\n      +- ShuffleQueryStage 1\n         +- Exchange hashpartitioning(repo_id#2350L, 32), ENSURE_REQUIREMENTS, [plan_id=3421]\n            +- *(2) HashAggregate(keys=[repo_id#2350L], functions=[merge_count(1), partial_count(distinct actor_id#2349L)], output=[repo_id#2350L, count#2393L, count#2396L])\n               +- *(2) HashAggregate(keys=[repo_id#2350L, actor_id#2349L], functions=[merge_count(1)], output=[repo_id#2350L, actor_id#2349L, count#2393L])\n                  +- AQEShuffleRead coalesced\n                     +- ShuffleQueryStage 0\n                        +- Exchange hashpartitioning(repo_id#2350L, actor_id#2349L, 32), ENSURE_REQUIREMENTS, [plan_id=3387]\n                           +- *(1) HashAggregate(keys=[repo_id#2350L, actor_id#2349L], functions=[partial_count(1)], output=[repo_id#2350L, actor_id#2349L, co"
+        }
+      }
+    },
+    "day_type_raw": {
+      "table": "gh_ecosystem.experiments.exp_022_day_type",
+      "layout": "day_type",
+      "compacted": false,
+      "files": {
+        "partition_count": 30,
+        "file_count": 958,
+        "total_records": 468585,
+        "total_bytes": 145266955,
+        "avg_file_bytes": 151635.65240083507,
+        "min_file_bytes": 3090,
+        "max_file_bytes": 1265029,
+        "small_file_threshold_bytes": 1048576,
+        "small_file_count": 930,
+        "small_file_ratio": 0.9707724425887265,
+        "min_partition_bytes": 105408,
+        "max_partition_bytes": 36006106,
+        "partition_skew_ratio": 7.435849261106905,
+        "max_partition_share": 0.24786164203689684,
+        "largest_partitions": [
+          {
+            "partition": "day=2024-01-01/event_type=PullRequestEvent",
+            "file_count": 32,
+            "total_bytes": 36006106,
+            "record_count": 19727
+          },
+          {
+            "partition": "day=2024-01-01/event_type=PushEvent",
+            "file_count": 32,
+            "total_bytes": 30729421,
+            "record_count": 211021
+          },
+          {
+            "partition": "day=2024-01-01/event_type=IssueCommentEvent",
+            "file_count": 32,
+            "total_bytes": 19288454,
+            "record_count": 12248
+          },
+          {
+            "partition": "day=2024-01-02/event_type=PushEvent",
+            "file_count": 32,
+            "total_bytes": 17991642,
+            "record_count": 128289
+          },
+          {
+            "partition": "day=2024-01-02/event_type=PullRequestEvent",
+            "file_count": 32,
+            "total_bytes": 11644735,
+            "record_count": 7708
+          }
+        ],
+        "smallest_partitions": [
+          {
+            "partition": "day=2024-01-02/event_type=PublicEvent",
+            "file_count": 32,
+            "total_bytes": 105408,
+            "record_count": 291
+          },
+          {
+            "partition": "day=2024-01-01/event_type=PublicEvent",
+            "file_count": 32,
+            "total_bytes": 109538,
+            "record_count": 535
+          },
+          {
+            "partition": "day=2024-01-02/event_type=GollumEvent",
+            "file_count": 31,
+            "total_bytes": 132772,
+            "record_count": 156
+          },
+          {
+            "partition": "day=2024-01-01/event_type=GollumEvent",
+            "file_count": 32,
+            "total_bytes": 158198,
+            "record_count": 351
+          },
+          {
+            "partition": "day=2024-01-02/event_type=MemberEvent",
+            "file_count": 31,
+            "total_bytes": 184347,
+            "record_count": 141
+          }
+        ]
+      },
+      "queries": {
+        "q_day_all": {
+          "files_scanned": 480,
+          "skipped_files": 478,
+          "scan_bytes": 100649011,
+          "partition_matched_files": 480,
+          "partition_matched_bytes": 100649011,
+          "rows_returned": 15,
+          "top_result_events": 300100,
+          "latency_seconds": 7.3893748030004645,
+          "min_latency_seconds": 7.101608760999625,
+          "max_latency_seconds": 7.8891794159999336,
+          "all_latencies_seconds": [
+            7.3893748030004645,
+            7.8891794159999336,
+            7.101608760999625
+          ],
+          "spark_scan_metrics": {
+            "numDeletes": 0,
+            "skippedDeleteFiles": 0,
+            "skippedDataFiles": 478,
+            "totalDataManifest": 1,
+            "totalPlanningDuration": 17,
+            "totalDataFileSize": 100649011,
+            "indexedDeleteFiles": 0,
+            "scannedDeleteManifests": 0,
+            "positionalDeleteFiles": 0,
+            "resultDeleteFiles": 0,
+            "numSplits": 480,
+            "numOutputRows": 300100,
+            "totalDeleteFileSize": 0,
+            "scannedDataManifests": 1,
+            "skippedDeleteManifests": 0,
+            "totalDeleteManifests": 0,
+            "equalityDeleteFiles": 0,
+            "resultDataFiles": 480,
+            "skippedDataManifests": 0
+          },
+          "plan_excerpt": "BatchScan gh_ecosystem.experiments.exp_022_day_type[event_type#3104, repo_id#3106L, created_at#3108] gh_ecosystem.experiments.exp_022_day_type (branch=null) [filters=created_at >= 1704067200000000, created_at < 1704153600000000, groupedBy=] RuntimeFilters: []\n---\n*(4) Sort [event_type#3104 ASC NULLS FIRST], true, 0\n+- AQEShuffleRead coalesced\n   +- ShuffleQueryStage 2\n      +- Exchange rangepartitioning(event_type#3104 ASC NULLS FIRST, 32), ENSURE_REQUIREMENTS, [plan_id=4335]\n         +- *(3) HashAggregate(keys=[event_type#3104], functions=[count(1), count(distinct repo_id#3106L)], output=[event_type#3104, event_count#3138L, active_repos#3139L])\n            +- AQEShuffleRead coalesced\n               +- ShuffleQueryStage 1\n                  +- Exchange hashpartitioning(event_type#3104, 32), ENSURE_REQUIREMENTS, [plan_id=4305]\n                     +- *(2) HashAggregate(keys=[event_type#3104], functions=[merge_count(1), partial_count(distinct repo_id#3106L)], output=[event_type#3104, count#3148L, count#3151L])\n                        +- *(2) HashAggregate(keys=[event_type#3104, repo_id#3106L], functions=[merge_count(1)], output=[event_type#3104, repo_id#3106L, count#3148L])\n                           +- AQEShuffleRead coalesced\n                              +- ShuffleQueryStage 0\n                                 +- Exchange hashpartitioning(event_type#3104, repo_id#3106L, 32), ENSURE_REQUIREMENTS, [plan_id=4265]\n                               "
+        },
+        "q_day_selective_type": {
+          "files_scanned": 32,
+          "skipped_files": 926,
+          "scan_bytes": 770332,
+          "partition_matched_files": 32,
+          "partition_matched_bytes": 770332,
+          "rows_returned": 50,
+          "top_result_events": 146,
+          "latency_seconds": 0.5679673269996783,
+          "min_latency_seconds": 0.5124959820004733,
+          "max_latency_seconds": 0.5684386430002633,
+          "all_latencies_seconds": [
+            0.5679673269996783,
+            0.5124959820004733,
+            0.5684386430002633
+          ],
+          "spark_scan_metrics": {
+            "numDeletes": 0,
+            "skippedDeleteFiles": 0,
+            "skippedDataFiles": 926,
+            "totalDataManifest": 1,
+            "totalPlanningDuration": 14,
+            "totalDataFileSize": 770332,
+            "indexedDeleteFiles": 0,
+            "scannedDeleteManifests": 0,
+            "positionalDeleteFiles": 0,
+            "resultDeleteFiles": 0,
+            "numSplits": 32,
+            "numOutputRows": 1520,
+            "totalDeleteFileSize": 0,
+            "scannedDataManifests": 1,
+            "skippedDeleteManifests": 0,
+            "totalDeleteManifests": 0,
+            "equalityDeleteFiles": 0,
+            "resultDataFiles": 32,
+            "skippedDataManifests": 0
+          },
+          "plan_excerpt": "BatchScan gh_ecosystem.experiments.exp_022_day_type[event_type#3321, actor_id#3322L, repo_id#3323L, created_at#3325] gh_ecosystem.experiments.exp_022_day_type (branch=null) [filters=created_at >= 1704067200000000, created_at < 1704153600000000, event_type = 'ForkEvent', groupedBy=] RuntimeFilters: []\n---\nTakeOrderedAndProject(limit=50, orderBy=[event_count#3355L DESC NULLS LAST,repo_id#3323L ASC NULLS FIRST], output=[repo_id#3323L,event_count#3355L,unique_contributors#3356L])\n+- *(3) HashAggregate(keys=[repo_id#3323L], functions=[count(1), count(distinct actor_id#3322L)], output=[repo_id#3323L, event_count#3355L, unique_contributors#3356L])\n   +- AQEShuffleRead coalesced\n      +- ShuffleQueryStage 1\n         +- Exchange hashpartitioning(repo_id#3323L, 32), ENSURE_REQUIREMENTS, [plan_id=4751]\n            +- *(2) HashAggregate(keys=[repo_id#3323L], functions=[merge_count(1), partial_count(distinct actor_id#3322L)], output=[repo_id#3323L, count#3366L, count#3369L])\n               +- *(2) HashAggregate(keys=[repo_id#3323L, actor_id#3322L], functions=[merge_count(1)], output=[repo_id#3323L, actor_id#3322L, count#3366L])\n                  +- AQEShuffleRead coalesced\n                     +- ShuffleQueryStage 0\n                        +- Exchange hashpartitioning(repo_id#3323L, actor_id#3322L, 32), ENSURE_REQUIREMENTS, [plan_id=4719]\n                           +- *(1) HashAggregate(keys=[repo_id#3323L, actor_id#3322L], functions=[partial_count(1)], output=[repo_id#3323L, actor_id#332"
+        },
+        "q_day_dominant_type": {
+          "files_scanned": 32,
+          "skipped_files": 926,
+          "scan_bytes": 30729421,
+          "partition_matched_files": 32,
+          "partition_matched_bytes": 30729421,
+          "rows_returned": 50,
+          "top_result_events": 83735,
+          "latency_seconds": 0.7547066970000742,
+          "min_latency_seconds": 0.5866153560000384,
+          "max_latency_seconds": 0.7690362690000256,
+          "all_latencies_seconds": [
+            0.7547066970000742,
+            0.5866153560000384,
+            0.7690362690000256
+          ],
+          "spark_scan_metrics": {
+            "numDeletes": 0,
+            "skippedDeleteFiles": 0,
+            "skippedDataFiles": 926,
+            "totalDataManifest": 1,
+            "totalPlanningDuration": 9,
+            "totalDataFileSize": 30729421,
+            "indexedDeleteFiles": 0,
+            "scannedDeleteManifests": 0,
+            "positionalDeleteFiles": 0,
+            "resultDeleteFiles": 0,
+            "numSplits": 32,
+            "numOutputRows": 211021,
+            "totalDeleteFileSize": 0,
+            "scannedDataManifests": 1,
+            "skippedDeleteManifests": 0,
+            "totalDeleteManifests": 0,
+            "equalityDeleteFiles": 0,
+            "resultDataFiles": 32,
+            "skippedDataManifests": 0
+          },
+          "plan_excerpt": "BatchScan gh_ecosystem.experiments.exp_022_day_type[event_type#3537, actor_id#3538L, repo_id#3539L, created_at#3541] gh_ecosystem.experiments.exp_022_day_type (branch=null) [filters=created_at >= 1704067200000000, created_at < 1704153600000000, event_type = 'PushEvent', groupedBy=] RuntimeFilters: []\n---\nTakeOrderedAndProject(limit=50, orderBy=[event_count#3571L DESC NULLS LAST,repo_id#3539L ASC NULLS FIRST], output=[repo_id#3539L,event_count#3571L,unique_contributors#3572L])\n+- *(3) HashAggregate(keys=[repo_id#3539L], functions=[count(1), count(distinct actor_id#3538L)], output=[repo_id#3539L, event_count#3571L, unique_contributors#3572L])\n   +- AQEShuffleRead coalesced\n      +- ShuffleQueryStage 1\n         +- Exchange hashpartitioning(repo_id#3539L, 32), ENSURE_REQUIREMENTS, [plan_id=5171]\n            +- *(2) HashAggregate(keys=[repo_id#3539L], functions=[merge_count(1), partial_count(distinct actor_id#3538L)], output=[repo_id#3539L, count#3582L, count#3585L])\n               +- *(2) HashAggregate(keys=[repo_id#3539L, actor_id#3538L], functions=[merge_count(1)], output=[repo_id#3539L, actor_id#3538L, count#3582L])\n                  +- AQEShuffleRead coalesced\n                     +- ShuffleQueryStage 0\n                        +- Exchange hashpartitioning(repo_id#3539L, actor_id#3538L, 32), ENSURE_REQUIREMENTS, [plan_id=5139]\n                           +- *(1) HashAggregate(keys=[repo_id#3539L, actor_id#3538L], functions=[partial_count(1)], output=[repo_id#3539L, actor_id#353"
+        }
+      }
+    },
+    "day_type_compacted": {
+      "table": "gh_ecosystem.experiments.exp_022_day_type",
+      "layout": "day_type",
+      "compacted": true,
+      "files": {
+        "partition_count": 30,
+        "file_count": 30,
+        "total_records": 468585,
+        "total_bytes": 137781555,
+        "avg_file_bytes": 4592718.5,
+        "min_file_bytes": 8143,
+        "max_file_bytes": 35679237,
+        "small_file_threshold_bytes": 1048576,
+        "small_file_count": 19,
+        "small_file_ratio": 0.6333333333333333,
+        "min_partition_bytes": 8143,
+        "max_partition_bytes": 35679237,
+        "partition_skew_ratio": 7.768653140835869,
+        "max_partition_share": 0.258955104694529,
+        "largest_partitions": [
+          {
+            "partition": "day=2024-01-01/event_type=PullRequestEvent",
+            "file_count": 1,
+            "total_bytes": 35679237,
+            "record_count": 19727
+          },
+          {
+            "partition": "day=2024-01-01/event_type=PushEvent",
+            "file_count": 1,
+            "total_bytes": 29701680,
+            "record_count": 211021
+          },
+          {
+            "partition": "day=2024-01-01/event_type=IssueCommentEvent",
+            "file_count": 1,
+            "total_bytes": 19054598,
+            "record_count": 12248
+          },
+          {
+            "partition": "day=2024-01-02/event_type=PushEvent",
+            "file_count": 1,
+            "total_bytes": 17407473,
+            "record_count": 128289
+          },
+          {
+            "partition": "day=2024-01-02/event_type=PullRequestEvent",
+            "file_count": 1,
+            "total_bytes": 11350376,
+            "record_count": 7708
+          }
+        ],
+        "smallest_partitions": [
+          {
+            "partition": "day=2024-01-02/event_type=PublicEvent",
+            "file_count": 1,
+            "total_bytes": 8143,
+            "record_count": 291
+          },
+          {
+            "partition": "day=2024-01-01/event_type=PublicEvent",
+            "file_count": 1,
+            "total_bytes": 12946,
+            "record_count": 535
+          },
+          {
+            "partition": "day=2024-01-02/event_type=GollumEvent",
+            "file_count": 1,
+            "total_bytes": 14422,
+            "record_count": 156
+          },
+          {
+            "partition": "day=2024-01-02/event_type=MemberEvent",
+            "file_count": 1,
+            "total_bytes": 17446,
+            "record_count": 141
+          },
+          {
+            "partition": "day=2024-01-01/event_type=MemberEvent",
+            "file_count": 1,
+            "total_bytes": 18461,
+            "record_count": 154
+          }
+        ]
+      },
+      "queries": {
+        "q_day_all": {
+          "files_scanned": 15,
+          "skipped_files": 15,
+          "scan_bytes": 96787865,
+          "partition_matched_files": 15,
+          "partition_matched_bytes": 96787865,
+          "rows_returned": 15,
+          "top_result_events": 300100,
+          "latency_seconds": 0.542724986000394,
+          "min_latency_seconds": 0.5336488670000108,
+          "max_latency_seconds": 0.6732650370004194,
+          "all_latencies_seconds": [
+            0.6732650370004194,
+            0.5336488670000108,
+            0.542724986000394
+          ],
+          "spark_scan_metrics": {
+            "numDeletes": 0,
+            "skippedDeleteFiles": 0,
+            "skippedDataFiles": 15,
+            "totalDataManifest": 2,
+            "totalPlanningDuration": 6,
+            "totalDataFileSize": 96787865,
+            "indexedDeleteFiles": 0,
+            "scannedDeleteManifests": 0,
+            "positionalDeleteFiles": 0,
+            "resultDeleteFiles": 0,
+            "numSplits": 15,
+            "numOutputRows": 300100,
+            "totalDeleteFileSize": 0,
+            "scannedDataManifests": 1,
+            "skippedDeleteManifests": 0,
+            "totalDeleteManifests": 0,
+            "equalityDeleteFiles": 0,
+            "resultDataFiles": 15,
+            "skippedDataManifests": 1
+          },
+          "plan_excerpt": "BatchScan gh_ecosystem.experiments.exp_022_day_type[event_type#5252, repo_id#5254L, created_at#5256] gh_ecosystem.experiments.exp_022_day_type (branch=null) [filters=created_at >= 1704067200000000, created_at < 1704153600000000, groupedBy=] RuntimeFilters: []\n---\n*(4) Sort [event_type#5252 ASC NULLS FIRST], true, 0\n+- AQEShuffleRead coalesced\n   +- ShuffleQueryStage 2\n      +- Exchange rangepartitioning(event_type#5252 ASC NULLS FIRST, 32), ENSURE_REQUIREMENTS, [plan_id=6197]\n         +- *(3) HashAggregate(keys=[event_type#5252], functions=[count(1), count(distinct repo_id#5254L)], output=[event_type#5252, event_count#5286L, active_repos#5287L])\n            +- AQEShuffleRead coalesced\n               +- ShuffleQueryStage 1\n                  +- Exchange hashpartitioning(event_type#5252, 32), ENSURE_REQUIREMENTS, [plan_id=6167]\n                     +- *(2) HashAggregate(keys=[event_type#5252], functions=[merge_count(1), partial_count(distinct repo_id#5254L)], output=[event_type#5252, count#5296L, count#5299L])\n                        +- *(2) HashAggregate(keys=[event_type#5252, repo_id#5254L], functions=[merge_count(1)], output=[event_type#5252, repo_id#5254L, count#5296L])\n                           +- AQEShuffleRead coalesced\n                              +- ShuffleQueryStage 0\n                                 +- Exchange hashpartitioning(event_type#5252, repo_id#5254L, 32), ENSURE_REQUIREMENTS, [plan_id=6127]\n                               "
+        },
+        "q_day_selective_type": {
+          "files_scanned": 1,
+          "skipped_files": 29,
+          "scan_bytes": 635538,
+          "partition_matched_files": 1,
+          "partition_matched_bytes": 635538,
+          "rows_returned": 50,
+          "top_result_events": 146,
+          "latency_seconds": 0.21449837100044533,
+          "min_latency_seconds": 0.1444029819995194,
+          "max_latency_seconds": 0.23390417999962665,
+          "all_latencies_seconds": [
+            0.23390417999962665,
+            0.21449837100044533,
+            0.1444029819995194
+          ],
+          "spark_scan_metrics": {
+            "numDeletes": 0,
+            "skippedDeleteFiles": 0,
+            "skippedDataFiles": 29,
+            "totalDataManifest": 2,
+            "totalPlanningDuration": 6,
+            "totalDataFileSize": 635538,
+            "indexedDeleteFiles": 0,
+            "scannedDeleteManifests": 0,
+            "positionalDeleteFiles": 0,
+            "resultDeleteFiles": 0,
+            "numSplits": 1,
+            "numOutputRows": 1520,
+            "totalDeleteFileSize": 0,
+            "scannedDataManifests": 1,
+            "skippedDeleteManifests": 0,
+            "totalDeleteManifests": 0,
+            "equalityDeleteFiles": 0,
+            "resultDataFiles": 1,
+            "skippedDataManifests": 1
+          },
+          "plan_excerpt": "BatchScan gh_ecosystem.experiments.exp_022_day_type[event_type#5469, actor_id#5470L, repo_id#5471L, created_at#5473] gh_ecosystem.experiments.exp_022_day_type (branch=null) [filters=created_at >= 1704067200000000, created_at < 1704153600000000, event_type = 'ForkEvent', groupedBy=] RuntimeFilters: []\n---\nTakeOrderedAndProject(limit=50, orderBy=[event_count#5503L DESC NULLS LAST,repo_id#5471L ASC NULLS FIRST], output=[repo_id#5471L,event_count#5503L,unique_contributors#5504L])\n+- *(3) HashAggregate(keys=[repo_id#5471L], functions=[count(1), count(distinct actor_id#5470L)], output=[repo_id#5471L, event_count#5503L, unique_contributors#5504L])\n   +- AQEShuffleRead coalesced\n      +- ShuffleQueryStage 1\n         +- Exchange hashpartitioning(repo_id#5471L, 32), ENSURE_REQUIREMENTS, [plan_id=6613]\n            +- *(2) HashAggregate(keys=[repo_id#5471L], functions=[merge_count(1), partial_count(distinct actor_id#5470L)], output=[repo_id#5471L, count#5514L, count#5517L])\n               +- *(2) HashAggregate(keys=[repo_id#5471L, actor_id#5470L], functions=[merge_count(1)], output=[repo_id#5471L, actor_id#5470L, count#5514L])\n                  +- AQEShuffleRead coalesced\n                     +- ShuffleQueryStage 0\n                        +- Exchange hashpartitioning(repo_id#5471L, actor_id#5470L, 32), ENSURE_REQUIREMENTS, [plan_id=6581]\n                           +- *(1) HashAggregate(keys=[repo_id#5471L, actor_id#5470L], functions=[partial_count(1)], output=[repo_id#5471L, actor_id#547"
+        },
+        "q_day_dominant_type": {
+          "files_scanned": 1,
+          "skipped_files": 29,
+          "scan_bytes": 29701680,
+          "partition_matched_files": 1,
+          "partition_matched_bytes": 29701680,
+          "rows_returned": 50,
+          "top_result_events": 83735,
+          "latency_seconds": 0.2850836050001817,
+          "min_latency_seconds": 0.263404502999947,
+          "max_latency_seconds": 0.3827610819998881,
+          "all_latencies_seconds": [
+            0.263404502999947,
+            0.3827610819998881,
+            0.2850836050001817
+          ],
+          "spark_scan_metrics": {
+            "numDeletes": 0,
+            "skippedDeleteFiles": 0,
+            "skippedDataFiles": 29,
+            "totalDataManifest": 2,
+            "totalPlanningDuration": 6,
+            "totalDataFileSize": 29701680,
+            "indexedDeleteFiles": 0,
+            "scannedDeleteManifests": 0,
+            "positionalDeleteFiles": 0,
+            "resultDeleteFiles": 0,
+            "numSplits": 1,
+            "numOutputRows": 211021,
+            "totalDeleteFileSize": 0,
+            "scannedDataManifests": 1,
+            "skippedDeleteManifests": 0,
+            "totalDeleteManifests": 0,
+            "equalityDeleteFiles": 0,
+            "resultDataFiles": 1,
+            "skippedDataManifests": 1
+          },
+          "plan_excerpt": "BatchScan gh_ecosystem.experiments.exp_022_day_type[event_type#5685, actor_id#5686L, repo_id#5687L, created_at#5689] gh_ecosystem.experiments.exp_022_day_type (branch=null) [filters=created_at >= 1704067200000000, created_at < 1704153600000000, event_type = 'PushEvent', groupedBy=] RuntimeFilters: []\n---\nTakeOrderedAndProject(limit=50, orderBy=[event_count#5719L DESC NULLS LAST,repo_id#5687L ASC NULLS FIRST], output=[repo_id#5687L,event_count#5719L,unique_contributors#5720L])\n+- *(3) HashAggregate(keys=[repo_id#5687L], functions=[count(1), count(distinct actor_id#5686L)], output=[repo_id#5687L, event_count#5719L, unique_contributors#5720L])\n   +- AQEShuffleRead coalesced\n      +- ShuffleQueryStage 1\n         +- Exchange hashpartitioning(repo_id#5687L, 32), ENSURE_REQUIREMENTS, [plan_id=7033]\n            +- *(2) HashAggregate(keys=[repo_id#5687L], functions=[merge_count(1), partial_count(distinct actor_id#5686L)], output=[repo_id#5687L, count#5730L, count#5733L])\n               +- *(2) HashAggregate(keys=[repo_id#5687L, actor_id#5686L], functions=[merge_count(1)], output=[repo_id#5687L, actor_id#5686L, count#5730L])\n                  +- AQEShuffleRead coalesced\n                     +- ShuffleQueryStage 0\n                        +- Exchange hashpartitioning(repo_id#5687L, actor_id#5686L, 32), ENSURE_REQUIREMENTS, [plan_id=7001]\n                           +- *(1) HashAggregate(keys=[repo_id#5687L, actor_id#5686L], functions=[partial_count(1)], output=[repo_id#5687L, actor_id#568"
+        }
+      }
+    }
+  },
+  "driver_job": "exp-022-9cbe4ddfd8",
+  "config": "config/contract-cluster.example.yml"
+}
