@@ -810,6 +810,126 @@ class FaultInjectionTests(unittest.TestCase):
         self.assertIn("replacement worker pod", str(ctx.exception))
         self.assertEqual(clock.sleeps, [2.0, 2.0, 2.0])
 
+    def test_run_faulted_gold_job_tracks_initial_workers_on_multi_worker_cluster(self):
+        cfg = copy.deepcopy(CLUSTER)
+        clock = _DeterministicClock(100.0)
+        gold_payload = _sample_trino_verified_gold_result()
+        state = {"configmap": False, "polls": 0}
+
+        def fake_kube(*args, **kwargs):
+            if args[:4] == ("get", "pods", "-l", WORKER_LABEL):
+                if not state["configmap"]:
+                    # Two workers running before fault injection.
+                    payload = _pod_payload(
+                        ("spark-worker-a", "Running", True),
+                        ("spark-worker-b", "Running", True),
+                    )
+                elif state["polls"] == 2:
+                    # Sibling spark-worker-b is still Ready, replacement spark-worker-c is not Ready yet.
+                    payload = _pod_payload(
+                        ("spark-worker-b", "Running", True),
+                        ("spark-worker-c", "Running", False),
+                    )
+                else:
+                    payload = _pod_payload(
+                        ("spark-worker-b", "Running", True),
+                        ("spark-worker-c", "Running", True),
+                    )
+                return SimpleNamespace(returncode=0, stdout=json.dumps(payload))
+            if args[:3] == ("create", "-f", "-"):
+                manifest = json.loads(kwargs["input_text"])
+                if manifest["kind"] == "ConfigMap":
+                    state["configmap"] = True
+                return SimpleNamespace(returncode=0, stdout="")
+            if len(args) >= 3 and args[0] == "get" and args[1] == "job":
+                if not state["configmap"]:
+                    return SimpleNamespace(returncode=0, stdout=json.dumps({"metadata": {"uid": "uid-1"}}))
+                state["polls"] += 1
+                if state["polls"] < 4:
+                    return SimpleNamespace(returncode=0, stdout=json.dumps({"status": {"active": 1}}))
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"status": {"succeeded": 1}}))
+            if len(args) >= 2 and args[0] == "logs":
+                if state["polls"] == 1:
+                    logs = "INFO Granted executor ID 0\n"
+                elif state["polls"] < 4:
+                    logs = "INFO Granted executor ID 0\nWARN TaskSetManager: ExecutorLost\n"
+                else:
+                    logs = (
+                        "INFO Granted executor ID 0\n"
+                        "WARN TaskSetManager: ExecutorLost\n"
+                        "GOLD_RESULT=" + json.dumps(gold_payload) + "\n"
+                    )
+                return SimpleNamespace(returncode=0, stdout=logs)
+            if args[:2] == ("delete", "pod"):
+                return SimpleNamespace(returncode=0, stdout="")
+            raise AssertionError(f"Unexpected kube call: {args}")
+
+        with patch.object(spark_submit, "cluster_job", side_effect=lambda c, n, h=None, *, job="bronze": {"kind": "Job", "metadata": {"name": n}}), \
+             patch.object(
+                 spark_submit,
+                 "cluster_configmap",
+                 return_value={"kind": "ConfigMap", "metadata": {"ownerReferences": [{"uid": "pending"}]}},
+             ), \
+             patch.object(spark_submit, "kube", side_effect=fake_kube):
+            result = run_faulted_gold_job(cfg, poll_interval=2.0, monotonic=clock.monotonic, sleep=clock.sleep)
+
+        self.assertEqual(result["killed_worker_pod"], "spark-worker-a")
+        self.assertEqual(result["replacement_worker_pod"], "spark-worker-c")
+        self.assertEqual(result["worker_ready_seconds"], 4.0)
+
+    def test_run_faulted_gold_job_ignores_pre_injection_fault_log_lines(self):
+        cfg = copy.deepcopy(CLUSTER)
+        clock = _DeterministicClock(100.0)
+        gold_payload = _sample_trino_verified_gold_result()
+        state = {"configmap": False, "polls": 0}
+
+        pre_inject_logs = (
+            "WARN TransportChannelHandler: Disassociated from stale peer 10.42.0.5:9999\n"
+            "INFO StandaloneSchedulerBackend: Granted executor ID 0\n"
+        )
+        post_inject_fault_line = "WARN TaskSetManager: ExecutorLost (executor 0 exited)"
+
+        def fake_kube(*args, **kwargs):
+            if args[:4] == ("get", "pods", "-l", WORKER_LABEL):
+                if not state["configmap"]:
+                    return SimpleNamespace(returncode=0, stdout=json.dumps(_pod_payload(("spark-worker-old", "Running", True))))
+                return SimpleNamespace(returncode=0, stdout=json.dumps(_pod_payload(("spark-worker-new", "Running", True))))
+            if args[:3] == ("create", "-f", "-"):
+                manifest = json.loads(kwargs["input_text"])
+                if manifest["kind"] == "ConfigMap":
+                    state["configmap"] = True
+                return SimpleNamespace(returncode=0, stdout="")
+            if len(args) >= 3 and args[0] == "get" and args[1] == "job":
+                if not state["configmap"]:
+                    return SimpleNamespace(returncode=0, stdout=json.dumps({"metadata": {"uid": "uid-1"}}))
+                state["polls"] += 1
+                if state["polls"] < 3:
+                    return SimpleNamespace(returncode=0, stdout=json.dumps({"status": {"active": 1}}))
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"status": {"succeeded": 1}}))
+            if len(args) >= 2 and args[0] == "logs":
+                if state["polls"] == 1:
+                    logs = pre_inject_logs
+                elif state["polls"] == 2:
+                    logs = pre_inject_logs + post_inject_fault_line + "\n"
+                else:
+                    logs = pre_inject_logs + post_inject_fault_line + "\nGOLD_RESULT=" + json.dumps(gold_payload) + "\n"
+                return SimpleNamespace(returncode=0, stdout=logs)
+            if args[:2] == ("delete", "pod"):
+                return SimpleNamespace(returncode=0, stdout="")
+            raise AssertionError(f"Unexpected kube call: {args}")
+
+        with patch.object(spark_submit, "cluster_job", side_effect=lambda c, n, h=None, *, job="bronze": {"kind": "Job", "metadata": {"name": n}}), \
+             patch.object(
+                 spark_submit,
+                 "cluster_configmap",
+                 return_value={"kind": "ConfigMap", "metadata": {"ownerReferences": [{"uid": "pending"}]}},
+             ), \
+             patch.object(spark_submit, "kube", side_effect=fake_kube):
+            result = run_faulted_gold_job(cfg, poll_interval=2.0, monotonic=clock.monotonic, sleep=clock.sleep)
+
+        self.assertEqual(result["fault_detected_line"], post_inject_fault_line)
+        self.assertEqual(result["detection_seconds"], 2.0)
+
 
 def _strip_trino_counts(payload):
     stripped = copy.deepcopy(payload)

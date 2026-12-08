@@ -333,7 +333,7 @@ def _read_job_status_and_logs(name: str) -> tuple[dict, str]:
 
 
 def _wait_for_replacement_worker(
-    target_pod: str,
+    initial_workers: set[str],
     job_name: str,
     *,
     deadline: float,
@@ -342,7 +342,7 @@ def _wait_for_replacement_worker(
     sleep,
 ) -> tuple[str, float]:
     while True:
-        replacement = next((pod for pod in list_ready_worker_pods() if pod != target_pod), None)
+        replacement = next((pod for pod in list_ready_worker_pods() if pod not in initial_workers), None)
         if replacement is not None:
             return replacement, monotonic()
         if monotonic() >= deadline:
@@ -364,6 +364,7 @@ def run_faulted_gold_job(
     workers = list_ready_worker_pods()
     if not workers:
         raise RuntimeError(f"No Ready spark-worker pod found in namespace '{NAMESPACE}'; run make up first")
+    initial_workers = set(workers)
     target_pod = workers[0]
 
     name = f"fault-gold-{uuid.uuid4().hex[:8]}"
@@ -374,6 +375,7 @@ def run_faulted_gold_job(
     t_injected: float | None = None
     t_detected: float | None = None
     t_worker_ready: float | None = None
+    pre_inject_log_len = 0
     active_line: str | None = None
     fault_line: str | None = None
     replacement_pod: str | None = None
@@ -392,7 +394,7 @@ def run_faulted_gold_job(
             t_completed = monotonic()
             if t_worker_ready is None or replacement_pod is None:
                 replacement_pod, t_worker_ready = _wait_for_replacement_worker(
-                    target_pod,
+                    initial_workers,
                     name,
                     deadline=deadline,
                     poll_interval=poll_interval,
@@ -400,7 +402,7 @@ def run_faulted_gold_job(
                     sleep=sleep,
                 )
             if t_detected is None:
-                final_fault = detect_fault_in_logs(logs)
+                final_fault = detect_fault_in_logs(logs[pre_inject_log_len:])
                 if final_fault is not None:
                     fault_line = final_fault
                     t_detected = t_completed
@@ -428,20 +430,24 @@ def run_faulted_gold_job(
             active_match = detect_active_execution(logs)
             if active_match is not None:
                 active_line = active_match
+                pre_inject_log_len = len(logs)
                 spark_submit.kube("delete", "pod", target_pod, "--wait=false", capture=True)
                 t_injected = monotonic()
+        else:
+            if t_detected is None:
+                detected_match = detect_fault_in_logs(logs[pre_inject_log_len:])
+                if detected_match is not None:
+                    fault_line = detected_match
+                    t_detected = monotonic()
 
-        if t_injected is not None and t_detected is None:
-            detected_match = detect_fault_in_logs(logs)
-            if detected_match is not None:
-                fault_line = detected_match
-                t_detected = monotonic()
-
-        if t_injected is not None and t_worker_ready is None:
-            replacement = next((pod for pod in list_ready_worker_pods() if pod != target_pod), None)
-            if replacement is not None:
-                replacement_pod = replacement
-                t_worker_ready = monotonic()
+            if t_worker_ready is None:
+                replacement = next(
+                    (pod for pod in list_ready_worker_pods() if pod not in initial_workers),
+                    None,
+                )
+                if replacement is not None:
+                    replacement_pod = replacement
+                    t_worker_ready = monotonic()
 
         sleep(poll_interval)
 
