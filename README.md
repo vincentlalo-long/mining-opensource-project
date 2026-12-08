@@ -97,6 +97,38 @@ downloads the smoke hour, and writes `results/issue_2_smoke.json`; it needs abou
 Run `make doctor` first, and `make down` to delete the cluster. Cluster secrets are generated on the
 first run and are not committed.
 
+### Serving & Dashboard Runbook
+
+`make serve` verifies all 8 Gold tables and all 8 queries in `k8s/superset/queries.sql` against Trino,
+provisions the idempotent Superset dashboard (`gh-ecosystem-mandatory-analytics`) via
+`k8s/superset/bootstrap.py`, and writes execution evidence to `results/issue_19_serving.json`.
+
+To run locally against the smoke cluster:
+
+```bash
+make serve CONFIG=config/local.yml SMOKE_HOUR=2024-01-01-0
+```
+
+To open the Superset dashboard in a browser (the k3d services use ClusterIP without host port mappings):
+
+1. Forward port `8088` to the Superset service:
+   ```bash
+   kubectl -n gh port-forward svc/superset 8088:8088
+   ```
+2. Retrieve the generated `admin` password:
+   ```bash
+   kubectl -n gh get secret superset-secret -o jsonpath='{.data.SUPERSET_ADMIN_PASSWORD}' | base64 -d; echo
+   ```
+3. Open `http://localhost:8088/superset/dashboard/gh-ecosystem-mandatory-analytics/` and sign in as `admin`.
+
+#### Operations & Maintenance
+
+- **Restart vs Rebuild from Scratch:**
+  - *Restart Superset pod* (`kubectl -n gh rollout restart deploy/superset`): retains the `superset-data` PVC; rerun `make serve CONFIG=config/local.yml SMOKE_HOUR=2024-01-01-0` to verify existing IDs stay intact.
+  - *Rebuild from scratch* (`make down && make up SMOKE_HOUR=2024-01-01-0 CONFIG=config/local.yml`): destroys and recreates MinIO, Trino, Spark, and Superset PVCs; follow with `make all FROM=2024-01-01-0 TO=2024-01-01-0 CONFIG=config/local.yml && make serve CONFIG=config/local.yml SMOKE_HOUR=2024-01-01-0` to repopulate Gold tables and dashboard assets.
+- **Adding a Chart:** Add the Gold table / chart spec in `src/gh_ecosystem/serving_spec.py` (`GOLD_TABLES` and `CHART_SPECS`), append the matching `-- @query: <key>` query in `k8s/superset/queries.sql`, update `tests/test_serving.py`, and rerun `make serve`.
+- **Debugging a Failed Dataset or Chart:** Run the corresponding query from `k8s/superset/queries.sql` directly in Trino, verify Gold tables were produced by `make gold`, rerun `make serve` to force dataset schema refresh (`PUT /api/v1/dataset/{id}`), and inspect Superset logs with `kubectl -n gh logs deploy/superset --tail=100`.
+
 ## Documentation rules
 
 - Root holds exactly two markdown files: this one and [AGENTS.md](AGENTS.md).

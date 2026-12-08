@@ -18,6 +18,13 @@ from gh_ecosystem.gold.community import (
     compute_issue_pr_relationships_daily,
     compute_repository_growth_daily,
 )
+from gh_ecosystem.gold.metrics import (
+    compute_active_repositories_daily,
+    compute_contributor_concentration_daily,
+    compute_repository_activity_daily,
+    compute_temporal_activity,
+    prepare_mandatory_tables,
+)
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, load_config, read_csv
 
 
@@ -138,6 +145,137 @@ class GoldUnitTests(unittest.TestCase):
                     ):
                         gold_driver.build_gold(config_path, spark=spark)
 
+    def test_record_gold_evidence_records_mandatory_tables_as_issue_16(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = copy.deepcopy(LOCAL)
+            evidence_path = root / "gold_evidence.json"
+            csv_path = root / "experiments.csv"
+            config["gold"]["evidence_path"] = str(evidence_path)
+            config["inspection"]["experiments_path"] = str(csv_path)
+            result = {
+                "status": "success",
+                "run_id": "gold-run-16",
+                "recorded_at": "2024-01-01T00:00:00Z",
+                "zone": "gold",
+                "metric": "event_volume_daily",
+                "source_table": "gh_ecosystem.silver.events",
+                "table": "gh_ecosystem.gold.event_volume_daily",
+                "tables": {
+                    "event_volume_daily": "gh_ecosystem.gold.event_volume_daily",
+                    "community_development_daily": "gh_ecosystem.gold.community_development_daily",
+                    "issue_pr_relationships_daily": "gh_ecosystem.gold.issue_pr_relationships_daily",
+                    "repository_growth_daily": "gh_ecosystem.gold.repository_growth_daily",
+                    "active_repositories_daily": "gh_ecosystem.gold.active_repositories_daily",
+                    "temporal_activity": "gh_ecosystem.gold.temporal_activity",
+                    "repository_activity_daily": "gh_ecosystem.gold.repository_activity_daily",
+                    "contributor_concentration_daily": "gh_ecosystem.gold.contributor_concentration_daily",
+                },
+                "total_metric_rows": 15,
+                "total_event_count": 100,
+                "trino_row_count": 15,
+                "trino_event_count": 100,
+                "community_tables": {
+                    "community_development_daily": {
+                        "table": "gh_ecosystem.gold.community_development_daily",
+                        "row_count": 4,
+                        "trino_row_count": 4,
+                    },
+                    "issue_pr_relationships_daily": {
+                        "table": "gh_ecosystem.gold.issue_pr_relationships_daily",
+                        "row_count": 0,
+                        "trino_row_count": 0,
+                    },
+                    "repository_growth_daily": {
+                        "table": "gh_ecosystem.gold.repository_growth_daily",
+                        "row_count": 4,
+                        "trino_row_count": 4,
+                    },
+                },
+                "mandatory_tables": {
+                    "active_repositories_daily": {
+                        "table": "gh_ecosystem.gold.active_repositories_daily",
+                        "row_count": 2,
+                        "trino_row_count": 2,
+                    },
+                    "temporal_activity": {
+                        "table": "gh_ecosystem.gold.temporal_activity",
+                        "row_count": 20,
+                        "event_count": 100,
+                        "trino_row_count": 20,
+                        "trino_event_count": 100,
+                    },
+                    "repository_activity_daily": {
+                        "table": "gh_ecosystem.gold.repository_activity_daily",
+                        "row_count": 4,
+                        "event_count": 100,
+                        "trino_row_count": 4,
+                        "trino_event_count": 100,
+                    },
+                    "contributor_concentration_daily": {
+                        "table": "gh_ecosystem.gold.contributor_concentration_daily",
+                        "row_count": 4,
+                        "trino_row_count": 4,
+                    },
+                },
+            }
+            gold_driver.record_gold_evidence(config, root / "config.yml", result)
+            rows = read_csv(csv_path, EXPERIMENT_COLUMNS)
+            self.assertEqual({row["experiment_id"] for row in rows}, {"ISSUE-16"})
+            metrics = {row["metric"]: row["value"] for row in rows}
+            self.assertEqual(metrics["gold.active_repositories_daily_row_count"], "2")
+            self.assertEqual(metrics["gold.trino_active_repositories_daily_row_count"], "2")
+            self.assertEqual(metrics["gold.temporal_activity_row_count"], "20")
+            self.assertEqual(metrics["gold.temporal_activity_event_count"], "100")
+            self.assertEqual(metrics["gold.trino_temporal_activity_event_count"], "100")
+            self.assertEqual(metrics["gold.repository_activity_daily_row_count"], "4")
+            self.assertEqual(metrics["gold.trino_repository_activity_daily_event_count"], "100")
+            self.assertEqual(metrics["gold.contributor_concentration_daily_row_count"], "4")
+            self.assertEqual(metrics["gold.trino_contributor_concentration_daily_row_count"], "4")
+
+    def test_build_gold_validates_mandatory_tables_before_overwriting_event_volume(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = copy.deepcopy(LOCAL)
+            config_path = root / "config.yml"
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+
+            aggregated = MagicMock()
+            aggregated.count.return_value = 3
+            aggregated.where.return_value.count.return_value = 0
+            aggregated.agg.return_value.first.return_value = [10]
+            aggregated.writeTo.side_effect = AssertionError(
+                "must not overwrite gold.event_volume_daily before mandatory validation"
+            )
+
+            chain = MagicMock()
+            chain.select.return_value = chain
+            chain.groupBy.return_value = chain
+            chain.agg.return_value = chain
+            chain.orderBy.return_value = chain
+            chain.persist.return_value = aggregated
+
+            spark = MagicMock()
+            spark.table.return_value = chain
+
+            community_frame = MagicMock()
+            prepared_community = {"frames": {"community_development_daily": community_frame}}
+
+            fake_pyspark = SimpleNamespace(StorageLevel=SimpleNamespace(DISK_ONLY="DISK_ONLY"))
+            fake_sql = SimpleNamespace(functions=MagicMock())
+            with patch.dict(sys.modules, {"pyspark": fake_pyspark, "pyspark.sql": fake_sql}), \
+                 patch.object(gold_driver, "_ensure_gold_table", side_effect=AssertionError("must not ensure gold table before validation")), \
+                 patch("gh_ecosystem.gold.driver.prepare_community_tables", return_value=prepared_community), \
+                 patch(
+                     "gh_ecosystem.gold.driver.prepare_mandatory_tables",
+                     side_effect=RuntimeError("mandatory validation failed"),
+                 ) as mock_prepare_mandatory:
+                with self.assertRaisesRegex(RuntimeError, "mandatory validation failed"):
+                    gold_driver.build_gold(config_path, spark=spark)
+            mock_prepare_mandatory.assert_called_once_with(spark, config, expected_events=10)
+            community_frame.unpersist.assert_called_once()
+            aggregated.unpersist.assert_called_once()
+
 
 @unittest.skipUnless(os.environ.get("GOLD_SPARK_TEST") == "1", "use make test-gold-spark")
 class GoldSparkTests(unittest.TestCase):
@@ -173,6 +311,10 @@ class GoldSparkTests(unittest.TestCase):
             "gold.community_development_daily",
             "gold.issue_pr_relationships_daily",
             "gold.repository_growth_daily",
+            "gold.active_repositories_daily",
+            "gold.temporal_activity",
+            "gold.repository_activity_daily",
+            "gold.contributor_concentration_daily",
         ):
             self.spark.sql(f"DROP TABLE IF EXISTS gh_ecosystem.{table} PURGE")
         self.spark.sql("CREATE NAMESPACE IF NOT EXISTS gh_ecosystem.silver")
@@ -344,6 +486,10 @@ class GoldSparkTests(unittest.TestCase):
                 "community_development_daily",
                 "issue_pr_relationships_daily",
                 "repository_growth_daily",
+                "active_repositories_daily",
+                "temporal_activity",
+                "repository_activity_daily",
+                "contributor_concentration_daily",
             },
         )
         silver_dicts = [r.asDict(recursive=False) for r in self.spark.table("gh_ecosystem.silver.events").collect()]
@@ -424,6 +570,132 @@ class GoldSparkTests(unittest.TestCase):
         self.assertEqual(self.spark.table("gh_ecosystem.gold.community_development_daily").count(), 1)
         self.assertEqual(self.spark.table("gh_ecosystem.gold.issue_pr_relationships_daily").count(), 1)
         self.assertEqual(self.spark.table("gh_ecosystem.gold.repository_growth_daily").count(), 1)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.active_repositories_daily").count(), 1)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.temporal_activity").count(), 2)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.repository_activity_daily").count(), 1)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.contributor_concentration_daily").count(), 1)
+
+    def test_mandatory_tables_match_python_reference_reconcile_and_are_idempotent(self):
+        d1_h0 = datetime(2024, 1, 1, 0, 15, tzinfo=timezone.utc)
+        d1_h10 = datetime(2024, 1, 1, 10, 30, tzinfo=timezone.utc)
+        d2_h23 = datetime(2024, 1, 2, 23, 45, tzinfo=timezone.utc)
+        ing = datetime(2024, 1, 3, 0, 0, tzinfo=timezone.utc)
+        src = "https://data.gharchive.org/2024-01-01-0.json.gz"
+        self.seed_silver([
+            ("e1", "PushEvent", 1, 10, None, d1_h0, "{}", ing, src),
+            ("e2", "PushEvent", 1, 10, None, d1_h0, "{}", ing, src),
+            ("e3", "IssuesEvent", 1, 10, None, d1_h10, "{}", ing, src),
+            ("e4", "PullRequestEvent", 2, 10, None, d1_h10, "{}", ing, src),
+            ("e5", "ForkEvent", 3, 20, None, d1_h10, "{}", ing, src),
+            ("e6", "WatchEvent", 4, 20, None, d1_h10, "{}", ing, src),
+            ("e7", "PushEvent", 1, 10, None, d2_h23, "{}", ing, src),
+        ])
+
+        result = gold_driver.build_gold(self.config_path, spark=self.spark)
+        silver_dicts = [r.asDict(recursive=False) for r in self.spark.table("gh_ecosystem.silver.events").collect()]
+
+        def normalize(rows, key_fn):
+            normalized = []
+            for row in rows:
+                copy_row = dict(row)
+                if isinstance(copy_row.get("event_date"), date):
+                    copy_row["event_date"] = copy_row["event_date"].isoformat()
+                normalized.append(copy_row)
+            return sorted(normalized, key=key_fn)
+
+        self.assertEqual(
+            normalize(
+                (r.asDict(recursive=False) for r in self.spark.table("gh_ecosystem.gold.active_repositories_daily").collect()),
+                lambda r: r["event_date"],
+            ),
+            normalize(compute_active_repositories_daily(silver_dicts), lambda r: r["event_date"]),
+        )
+        self.assertEqual(
+            normalize(
+                (r.asDict(recursive=False) for r in self.spark.table("gh_ecosystem.gold.temporal_activity").collect()),
+                lambda r: (r["event_date"], r["event_hour"], r["event_type"]),
+            ),
+            normalize(compute_temporal_activity(silver_dicts), lambda r: (r["event_date"], r["event_hour"], r["event_type"])),
+        )
+        self.assertEqual(
+            normalize(
+                (r.asDict(recursive=False) for r in self.spark.table("gh_ecosystem.gold.repository_activity_daily").collect()),
+                lambda r: (r["event_date"], r["repo_id"]),
+            ),
+            normalize(compute_repository_activity_daily(silver_dicts), lambda r: (r["event_date"], r["repo_id"])),
+        )
+
+        actual_conc = normalize(
+            (r.asDict(recursive=False) for r in self.spark.table("gh_ecosystem.gold.contributor_concentration_daily").collect()),
+            lambda r: (r["event_date"], r["repo_id"]),
+        )
+        expected_conc = normalize(compute_contributor_concentration_daily(silver_dicts), lambda r: (r["event_date"], r["repo_id"]))
+        self.assertEqual(len(actual_conc), len(expected_conc))
+        for actual, expected in zip(actual_conc, expected_conc):
+            self.assertEqual((actual["event_date"], actual["repo_id"]), (expected["event_date"], expected["repo_id"]))
+            self.assertAlmostEqual(actual["top_contributor_share"], expected["top_contributor_share"], places=9)
+            self.assertAlmostEqual(actual["contributor_hhi"], expected["contributor_hhi"], places=9)
+
+        # Reconciliation invariants & partitioning metadata
+        mandatory = result["mandatory_tables"]
+        self.assertEqual(mandatory["temporal_activity"]["event_count"], 7)
+        self.assertEqual(mandatory["repository_activity_daily"]["event_count"], 7)
+        for entity, details in mandatory.items():
+            self.assertEqual(details["partition_fields"], ["event_date"], msg=entity)
+            self.assertTrue(details["data_files"], msg=entity)
+
+        # Idempotent rerun
+        rerun = gold_driver.build_gold(self.config_path, spark=self.spark)
+        self.assertEqual(
+            {k: v["row_count"] for k, v in rerun["mandatory_tables"].items()},
+            {k: v["row_count"] for k, v in mandatory.items()},
+        )
+
+        # Removing day 2 cleans stale partitions across all 4 mandatory tables
+        self.spark.sql("DELETE FROM gh_ecosystem.silver.events WHERE event_id = 'e7'")
+        cleaned = gold_driver.build_gold(self.config_path, spark=self.spark)
+        for entity in (
+            "active_repositories_daily",
+            "temporal_activity",
+            "repository_activity_daily",
+            "contributor_concentration_daily",
+        ):
+            self.assertEqual(set(cleaned["mandatory_tables"][entity]["partitions"]), {"2024-01-01"}, msg=entity)
+            self.assertEqual(self.spark.table(f"gh_ecosystem.gold.{entity}.partitions").count(), 1, msg=entity)
+
+    def test_mandatory_reconciliation_failure_preserves_all_gold_snapshots(self):
+        d1 = datetime(2024, 1, 1, 10, 0, tzinfo=timezone.utc)
+        ing = datetime(2024, 1, 1, 11, 0, tzinfo=timezone.utc)
+        src = "https://data.gharchive.org/2024-01-01-10.json.gz"
+        self.seed_silver([
+            ("e1", "PushEvent", 1, 10, None, d1, "{}", ing, src),
+            ("e2", "IssuesEvent", 2, 10, None, d1, "{}", ing, src),
+        ])
+        gold_driver.build_gold(self.config_path, spark=self.spark)
+
+        # Add a new event so a commit would change every Gold table, then force a real
+        # reconciliation mismatch inside prepare_mandatory_tables (exercising its except/unpersist path).
+        self.seed_silver([
+            ("e3", "WatchEvent", 3, 20, None, d1, "{}", ing, src),
+        ])
+        with patch(
+            "gh_ecosystem.gold.driver.prepare_mandatory_tables",
+            side_effect=lambda spk, cfg, *, expected_events=None: prepare_mandatory_tables(
+                spk, cfg, expected_events=(expected_events or 0) + 1
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "Gold reconciliation mismatch"):
+                gold_driver.build_gold(self.config_path, spark=self.spark)
+
+        # All 8 previous Gold snapshots remain untouched (still reflecting the original 2 events / 1 repo).
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.event_volume_daily").count(), 2)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.community_development_daily").count(), 1)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.issue_pr_relationships_daily").count(), 0)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.repository_growth_daily").count(), 1)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.active_repositories_daily").count(), 1)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.temporal_activity").count(), 2)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.repository_activity_daily").count(), 1)
+        self.assertEqual(self.spark.table("gh_ecosystem.gold.contributor_concentration_daily").count(), 1)
 
 
 if __name__ == "__main__":

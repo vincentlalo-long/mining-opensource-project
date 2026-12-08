@@ -27,7 +27,7 @@ define require
 	@[ -e $(1) ] || { printf 'not implemented yet: %s\n' '$(1)'; exit 1; }
 endef
 
-.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-silver test-silver-spark test-gold test-gold-spark test-serving test-pipeline test-experiments bronze silver gold serve all exp fault doctor up down
+.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-silver test-silver-spark test-gold test-gold-spark test-serving test-pipeline test-experiments test-partition test-partition-spark bronze silver gold serve all exp fault doctor up down
 
 help: ## list targets
 	@printf 'targets (CONFIG=%s):\n' '$(CONFIG)'
@@ -49,7 +49,7 @@ check: ## markdown allowlist, no data files and results header
 	|| printf 'OK: no untracked data files outside data/\n'
 	@$(PY) -m gh_ecosystem.status --check-results
 
-test: test-contracts test-capacity test-ingest test-status test-bronze test-spark-runtime test-silver test-gold test-serving test-pipeline test-experiments ## run all network-free tests
+test: test-contracts test-capacity test-ingest test-status test-bronze test-spark-runtime test-silver test-gold test-serving test-pipeline test-experiments test-partition ## run all network-free tests
 
 inspect: ## inspect one GH Archive hour and record its schema
 	$(call require,src/gh_ecosystem/inspect.py)
@@ -102,6 +102,7 @@ test-silver-spark: ## run real Spark/Iceberg silver regression tests (requires t
 test-gold: ## exercise gold daily volume aggregation and metrics
 	$(PY) -m unittest discover -s tests -p 'test_gold.py' -v
 	$(PY) -m unittest discover -s tests -p 'test_community.py' -v
+	$(PY) -m unittest discover -s tests -p 'test_metrics.py' -v
 
 test-gold-spark: ## run real Spark/Iceberg gold regression tests (requires the Spark runtime)
 	GOLD_SPARK_TEST=1 $(PY) -m unittest discover -s tests -p 'test_gold.py' -v
@@ -116,6 +117,12 @@ test-experiments: ## exercise experiment harness append, header compatibility an
 	$(PY) -m unittest discover -s tests -p 'test_experiments.py' -v
 	$(PY) -m unittest discover -s tests -p 'test_bench_storage_scan.py' -v
 
+test-partition: ## exercise EXP-022 partition layout A/B summary, target selection and harness wiring
+	$(PY) -m unittest discover -s tests -p 'test_partition_experiment.py' -v
+
+test-partition-spark: ## run real Spark/Iceberg EXP-022 layout A/B and compaction tests
+	PARTITION_SPARK_TEST=1 $(PY) -m unittest discover -s tests -p 'test_partition_experiment.py' -v
+
 bronze: ## raw .json.gz -> bronze.events; SCOPE_HOUR=... for one UTC hour
 	$(call require,jobs/build_bronze.py)
 	$(PY) -m gh_ecosystem.spark_submit --job bronze --config $(CONFIG) $(if $(SCOPE_HOUR),--hour $(SCOPE_HOUR),)
@@ -124,11 +131,11 @@ silver: ## bronze -> silver Iceberg tables, always deduplicated globally
 	$(call require,jobs/build_silver.py)
 	$(PY) -m gh_ecosystem.spark_submit --job silver --config $(CONFIG)
 
-gold: ## silver -> gold Iceberg metric tables, one row per date and event type
+gold: ## silver -> gold Iceberg metric tables (volume, activity, contributors and community)
 	$(call require,jobs/build_gold.py)
 	$(PY) -m gh_ecosystem.spark_submit --job gold --config $(CONFIG)
 
-serve: ## verify Spark-written gold table in Trino and bootstrap the Superset chart
+serve: ## verify all gold tables in Trino and provision the Superset dashboard
 	$(call require,src/gh_ecosystem/serving.py)
 	$(PY) -m gh_ecosystem.serving --config $(CONFIG) --hour $(SMOKE_HOUR)
 
