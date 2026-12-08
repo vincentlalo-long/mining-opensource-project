@@ -1,0 +1,79 @@
+{
+  "experiment_id": "EXP-024",
+  "run_id": "94fe1d01-3f18-410e-905e-b99f45af089b",
+  "recorded_at": "2026-12-08T10:40:44.091769Z",
+  "config": "config/contract-cluster.example.yml",
+  "status": "success",
+  "idempotent": true,
+  "source_table": "gh_ecosystem.silver.events",
+  "driver_job": "fault-gold-c41fb912",
+  "rerun_driver_job": "gold-8f75220b00",
+  "killed_worker_pod": "spark-worker-64fb5b85c-lgv56",
+  "replacement_worker_pod": "spark-worker-64fb5b85c-cwvww",
+  "active_execution_line": "26/12/08 10:35:56 INFO BlockManagerMasterEndpoint: Registering block manager 10.42.1.10:37397 with 280.8 MiB RAM, BlockManagerId(driver, 10.42.1.10, 37397, None)",
+  "fault_detected_line": "26/12/08 10:35:58 INFO StandaloneAppClient$ClientEndpoint: Executor updated: app-20261208103556-0000/2 is now LOST (worker lost: 10.42.0.21:35279 got disassociated)",
+  "detection_seconds": 2.592218967001827,
+  "worker_ready_seconds": 18.844529202000558,
+  "recovery_seconds": 129.0348365500031,
+  "total_wall_seconds": 135.67992195700208,
+  "rerun_wall_seconds": 109.67529026099874,
+  "after_fault_counts": {
+    "gh_ecosystem.gold.event_volume_daily": {
+      "row_count": 15,
+      "event_count": 153619
+    },
+    "gh_ecosystem.gold.community_development_daily": {
+      "row_count": 59125
+    },
+    "gh_ecosystem.gold.issue_pr_relationships_daily": {
+      "row_count": 1738
+    },
+    "gh_ecosystem.gold.repository_growth_daily": {
+      "row_count": 59125
+    },
+    "gh_ecosystem.gold.active_repositories_daily": {
+      "row_count": 1
+    },
+    "gh_ecosystem.gold.temporal_activity": {
+      "row_count": 15,
+      "event_count": 153619
+    },
+    "gh_ecosystem.gold.repository_activity_daily": {
+      "row_count": 59125,
+      "event_count": 153619
+    },
+    "gh_ecosystem.gold.contributor_concentration_daily": {
+      "row_count": 59125
+    }
+  },
+  "after_rerun_counts": {
+    "gh_ecosystem.gold.event_volume_daily": {
+      "row_count": 15,
+      "event_count": 153619
+    },
+    "gh_ecosystem.gold.community_development_daily": {
+      "row_count": 59125
+    },
+    "gh_ecosystem.gold.issue_pr_relationships_daily": {
+      "row_count": 1738
+    },
+    "gh_ecosystem.gold.repository_growth_daily": {
+      "row_count": 59125
+    },
+    "gh_ecosystem.gold.active_repositories_daily": {
+      "row_count": 1
+    },
+    "gh_ecosystem.gold.temporal_activity": {
+      "row_count": 15,
+      "event_count": 153619
+    },
+    "gh_ecosystem.gold.repository_activity_daily": {
+      "row_count": 59125,
+      "event_count": 153619
+    },
+    "gh_ecosystem.gold.contributor_concentration_daily": {
+      "row_count": 59125
+    }
+  },
+  "driver_log_excerpt": "cosystem.gold.issue_pr_relationships_daily\", \"row_count\": 1738, \"partitions\": {\"2024-01-01\": 1738}, \"partition_fields\": [\"event_date\"], \"data_files\": [\"s3://gold/issue_pr_relationships_daily/data/event_date=2024-01-01/00000-585-023e8874-fae8-4272-b7ee-7db3376abcc0-0-00001.parquet\"]}, \"repository_growth_daily\": {\"table\": \"gh_ecosystem.gold.repository_growth_daily\", \"row_count\": 59125, \"partitions\": {\"2024-01-01\": 59125}, \"partition_fields\": [\"event_date\"], \"data_files\": [\"s3://gold/repository_growth_daily/data/event_date=2024-01-01/00000-623-f6a2f054-0970-4b75-9365-33d52de2b78b-0-00001.parquet\"]}}, \"mandatory_tables\": {\"active_repositories_daily\": {\"table\": \"gh_ecosystem.gold.active_repositories_daily\", \"row_count\": 1, \"partitions\": {\"2024-01-01\": 1}, \"partition_fields\": [\"event_date\"], \"data_files\": [\"s3://gold/active_repositories_daily/data/event_date=2024-01-01/00000-630-34f57d30-ff71-4094-aec5-478dac61dcab-0-00001.parquet\"]}, \"temporal_activity\": {\"table\": \"gh_ecosystem.gold.temporal_activity\", \"row_count\": 15, \"event_count\": 153619, \"partitions\": {\"2024-01-01\": 15}, \"partition_fields\": [\"event_date\"], \"data_files\": [\"s3://gold/temporal_activity/data/event_date=2024-01-01/00000-651-c4a66d0a-5442-42b1-b739-f44142edb856-0-00001.parquet\"]}, \"repository_activity_daily\": {\"table\": \"gh_ecosystem.gold.repository_activity_daily\", \"row_count\": 59125, \"event_count\": 153619, \"partitions\": {\"2024-01-01\": 59125}, \"partition_fields\": [\"event_date\"], \"data_files\": [\"s3://gold/repository_activity_daily/data/event_date=2024-01-01/00000-691-467c4cc4-302e-4824-843a-3da3b63b17a4-0-00001.parquet\"]}, \"contributor_concentration_daily\": {\"table\": \"gh_ecosystem.gold.contributor_concentration_daily\", \"row_count\": 59125, \"partitions\": {\"2024-01-01\": 59125}, \"partition_fields\": [\"event_date\"], \"data_files\": [\"s3://gold/contributor_concentration_daily/data/event_date=2024-01-01/00000-731-c206163c-65a1-47fc-ba8a-d2d02cdc57f5-0-00001.parquet\"]}}, \"total_metric_rows\": 15, \"total_event_count\": 153619, \"partitions\": {\"2024-01-01\": 15}, \"partition_fields\": [\"event_date\"], \"data_files\": [\"s3://gold/event_volume_daily/data/event_date=2024-01-01/00000-507-788f32f9-3df2-4ad1-97f2-7da285276677-0-00001.parquet\"]}\n26/12/08 10:38:01 INFO MapPartitionsRDD: Removing RDD 61 from persistence list\n26/12/08 10:38:01 INFO BlockManager: Removing RDD 61\n26/12/08 10:38:01 INFO MapPartitionsRDD: Removing RDD 107 from persistence list\n26/12/08 10:38:01 INFO BlockManager: Removing RDD 107\n26/12/08 10:38:01 INFO MapPartitionsRDD: Removing RDD 143 from persistence list\n26/12/08 10:38:01 INFO BlockManager: Removing RDD 143\n26/12/08 10:38:01 INFO MapPartitionsRDD: Removing RDD 13 from persistence list\n26/12/08 10:38:01 INFO BlockManager: Removing RDD 13\n26/12/08 10:38:01 INFO SparkContext: SparkContext is stopping with exitCode 0.\n26/12/08 10:38:02 INFO SparkUI: Stopped Spark web UI at http://10.42.1.10:4040\n26/12/08 10:38:02 INFO StandaloneSchedulerBackend: Shutting down all executors\n26/12/08 10:38:02 INFO StandaloneSchedulerBackend$StandaloneDriverEndpoint: Asking each executor to shut down\n26/12/08 10:38:02 INFO MapOutputTrackerMasterEndpoint: MapOutputTrackerMasterEndpoint stopped!\n26/12/08 10:38:02 INFO MemoryStore: MemoryStore cleared\n26/12/08 10:38:02 INFO BlockManager: BlockManager stopped\n26/12/08 10:38:02 INFO BlockManagerMaster: BlockManagerMaster stopped\n26/12/08 10:38:02 INFO OutputCommitCoordinator$OutputCommitCoordinatorEndpoint: OutputCommitCoordinator stopped!\n26/12/08 10:38:02 INFO SparkContext: Successfully stopped SparkContext\n26/12/08 10:38:02 INFO ShutdownHookManager: Shutdown hook called\n26/12/08 10:38:02 INFO ShutdownHookManager: Deleting directory /tmp/spark-dfccc407-d41a-4abd-9a69-6749f49b545f/pyspark-85d0c466-7dd6-4791-a908-822f8b00f055\n26/12/08 10:38:02 INFO ShutdownHookManager: Deleting directory /tmp/spark-59c9c68b-59d9-409a-a7d5-cb6ca63dce82\n26/12/08 10:38:02 INFO ShutdownHookManager: Deleting directory /tmp/spark-dfccc407-d41a-4abd-9a69-6749f49b545f\n"
+}
