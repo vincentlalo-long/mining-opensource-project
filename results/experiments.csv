@@ -1082,3 +1082,12 @@ EXP-022,c2418a71-230f-4906-8772-dbfb5dbde11f,2026-12-08T08:49:31.820912Z,config/
 EXP-022,c2418a71-230f-4906-8772-dbfb5dbde11f,2026-12-08T08:49:31.820912Z,config/contract-cluster.example.yml,"gh_ecosystem.silver.events (2024-01-01..2024-01-02, 468585 events)",exp022.day_type_compacted.q_day_dominant_type.files_scanned,1,files
 EXP-022,c2418a71-230f-4906-8772-dbfb5dbde11f,2026-12-08T08:49:31.820912Z,config/contract-cluster.example.yml,"gh_ecosystem.silver.events (2024-01-01..2024-01-02, 468585 events)",exp022.day_type_compacted.q_day_dominant_type.scan_bytes,29701680,bytes
 EXP-022,c2418a71-230f-4906-8772-dbfb5dbde11f,2026-12-08T08:49:31.820912Z,config/contract-cluster.example.yml,"gh_ecosystem.silver.events (2024-01-01..2024-01-02, 468585 events)",exp022.day_type_compacted.q_day_dominant_type.latency_seconds,0.2850836050001817,seconds
+EXP-024,94fe1d01-3f18-410e-905e-b99f45af089b,2026-12-08T10:40:44.091769Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,fault.detection_seconds,2.592218967001827,seconds
+EXP-024,94fe1d01-3f18-410e-905e-b99f45af089b,2026-12-08T10:40:44.091769Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,fault.worker_ready_seconds,18.844529202000558,seconds
+EXP-024,94fe1d01-3f18-410e-905e-b99f45af089b,2026-12-08T10:40:44.091769Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,fault.recovery_seconds,129.0348365500031,seconds
+EXP-024,94fe1d01-3f18-410e-905e-b99f45af089b,2026-12-08T10:40:44.091769Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,fault.total_wall_seconds,135.67992195700208,seconds
+EXP-024,94fe1d01-3f18-410e-905e-b99f45af089b,2026-12-08T10:40:44.091769Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,fault.rerun_wall_seconds,109.67529026099874,seconds
+EXP-024,94fe1d01-3f18-410e-905e-b99f45af089b,2026-12-08T10:40:44.091769Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,fault.gold_table_count,8,tables
+EXP-024,94fe1d01-3f18-410e-905e-b99f45af089b,2026-12-08T10:40:44.091769Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,fault.gold_event_count,153619,events
+EXP-024,94fe1d01-3f18-410e-905e-b99f45af089b,2026-12-08T10:40:44.091769Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,fault.gold_metric_row_count,15,rows
+EXP-024,94fe1d01-3f18-410e-905e-b99f45af089b,2026-12-08T10:40:44.091769Z,config/contract-cluster.example.yml,gh_ecosystem.silver.events,fault.idempotent,1,boolean

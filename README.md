@@ -87,9 +87,8 @@ make check
 ```
 
 `inspect`, `contract-check`, `measure-source`, `capacity-check`, `ingest`, `bronze`, `silver`, `gold`,
-`all`, `serve`, `exp`, `status`, `doctor`, `up`, `down` and `test` are implemented. `fault` still
-fails with the file it expects until its issue lands. `config/dev.yml` is the tracked default;
-`config/local.yml` is gitignored and may override it.
+`all`, `serve`, `exp`, `fault`, `status`, `doctor`, `up`, `down` and `test` are implemented.
+`config/dev.yml` is the tracked default; `config/local.yml` is gitignored and may override it.
 
 `make up` needs Docker plus `k3d` and `kubectl`, creates the local `gh` cluster with one server and two
 agents, and starts MinIO, Spark, Trino and Superset inside it. It checks ports 9000/8080/8088, uploads and
@@ -128,6 +127,47 @@ To open the Superset dashboard in a browser (the k3d services use ClusterIP with
   - *Rebuild from scratch* (`make down && make up SMOKE_HOUR=2024-01-01-0 CONFIG=config/local.yml`): destroys and recreates MinIO, Trino, Spark, and Superset PVCs; follow with `make all FROM=2024-01-01-0 TO=2024-01-01-0 CONFIG=config/local.yml && make serve CONFIG=config/local.yml SMOKE_HOUR=2024-01-01-0` to repopulate Gold tables and dashboard assets.
 - **Adding a Chart:** Add the Gold table / chart spec in `src/gh_ecosystem/serving_spec.py` (`GOLD_TABLES` and `CHART_SPECS`), append the matching `-- @query: <key>` query in `k8s/superset/queries.sql`, update `tests/test_serving.py`, and rerun `make serve`.
 - **Debugging a Failed Dataset or Chart:** Run the corresponding query from `k8s/superset/queries.sql` directly in Trino, verify Gold tables were produced by `make gold`, rerun `make serve` to force dataset schema refresh (`PUT /api/v1/dataset/{id}`), and inspect Superset logs with `kubectl -n gh logs deploy/superset --tail=100`.
+
+### Fault Injection & Recovery Runbook
+
+`make fault` validates a cluster Spark configuration (`spark.master` starting with `spark://` and `spark.job_timeout_seconds > 0`), submits a Gold driver Job (`fault-gold-<id>`), deletes one Ready `spark-worker` pod mid-execution, measures detection/worker-ready/recovery timings, runs a clean Gold idempotency re-run verified via Trino, writes `results/issue_24_fault.json`, and appends `EXP-024` rows to `results/experiments.csv`.
+
+- **Prerequisites:**
+  - Cluster running (`make up`)
+  - `silver.events` populated (e.g., `make all FROM=2024-01-01-0 TO=2024-01-01-0 CONFIG=config/contract-cluster.example.yml`)
+  - At least one `spark-worker` pod Ready:
+    ```bash
+    kubectl -n gh get pods -l app=spark-worker
+    ```
+- **Reproduce:**
+  ```bash
+  make fault CONFIG=config/contract-cluster.example.yml
+  ```
+- **Inspect during/after failure:**
+  - Watch worker termination and Deployment replacement:
+    ```bash
+    kubectl -n gh get pods -l app=spark-worker -w
+    ```
+  - List driver Jobs (`fault-gold-<id>`) and inspect driver logs for executor/task loss (`ExecutorLost` / task retry) and `GOLD_RESULT=`:
+    ```bash
+    kubectl -n gh get jobs
+    kubectl -n gh logs job/<driver_job>
+    ```
+  - Check persisted evidence in `results/issue_24_fault.json` and `EXP-024` rows in `results/experiments.csv`.
+- **Manual recovery if interrupted:**
+  - Confirm the worker Deployment is healthy:
+    ```bash
+    kubectl -n gh rollout status deploy/spark-worker
+    ```
+  - Inspect Jobs and delete any stale or failed driver Job by name (driver Jobs created by `spark_submit.cluster_job` have no `app` label, so delete by `<driver_job>` name rather than `-l`; deleting the Job also cleans up its owner-referenced `-input` ConfigMap):
+    ```bash
+    kubectl -n gh get jobs
+    kubectl -n gh delete job <driver_job>
+    ```
+  - Re-run Gold cleanly (idempotent overwrite):
+    ```bash
+    make gold CONFIG=config/contract-cluster.example.yml
+    ```
 
 ## Documentation rules
 
