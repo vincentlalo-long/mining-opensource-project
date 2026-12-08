@@ -8,13 +8,16 @@ from pathlib import Path
 from unittest import mock
 
 from gh_ecosystem.bench_storage_scan import (
+    _spark_source_path,
     build_analytical_query,
     compute_comparison_metrics,
     measure_raw_storage,
     resolve_scope_sources,
+    run_storage_scan_benchmark,
 )
 from gh_ecosystem.experiments import EXPERIMENTS, Measurement, build_rows, run_experiment
 from gh_ecosystem.ingest import MANIFEST_COLUMNS, write_csv
+from gh_ecosystem.spark_submit import JOB_SPECS
 
 
 def _write_gzip_json(path, records):
@@ -169,6 +172,157 @@ class BenchStorageScanTests(unittest.TestCase):
             self.assertEqual(outcome["experiment_id"], "EXP-001")
             self.assertEqual(outcome["rows_written"], 24)
             self.assertTrue(csv_path.is_file())
+
+    def test_exp_001_spark_submit_job_spec_is_registered(self):
+        self.assertIn("exp-001", JOB_SPECS)
+        self.assertEqual(JOB_SPECS["exp-001"]["script"], "jobs/run_exp_001.py")
+        self.assertEqual(JOB_SPECS["exp-001"]["marker"], "EXP001_RESULT=")
+        self.assertTrue(JOB_SPECS["exp-001"]["needs_manifest"])
+
+    def test_s3a_uri_preserved_and_measured_via_raw_dir(self):
+        self.assertEqual(
+            _spark_source_path("s3a://raw/2024-01-01-0.json.gz"),
+            "s3a://raw/2024-01-01-0.json.gz",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rec = {"id": "1", "type": "PushEvent"}
+            gz = _write_gzip_json(root / "2024-01-01-0.json.gz", [rec])
+            sources = [{"hour": "2024-01-01-0", "path": "s3a://raw/2024-01-01-0.json.gz"}]
+            totals = measure_raw_storage(sources, config={"storage": {"raw_dir": str(root)}})
+            self.assertEqual(totals["compressed_bytes"], gz.stat().st_size)
+            self.assertEqual(totals["uncompressed_bytes"], len((json.dumps(rec) + "\n").encode("utf-8")))
+
+    def test_run_storage_scan_benchmark_routes_docker_and_cluster_via_spark_submit(self):
+        local_cfg = {"spark": {"master": "local[*]"}, "storage": {}, "iceberg": {}}
+        cluster_cfg = {"spark": {"master": "spark://spark-master:7077"}, "storage": {}, "iceberg": {}}
+        env_overrides = {"EXP_001_FROM": "2024-01-01-0", "EXP_001_TO": "2024-01-01-2", "EXP_001_EVENT_TYPE": "WatchEvent"}
+        with mock.patch.dict("os.environ", env_overrides, clear=False), \
+             mock.patch("gh_ecosystem.spark_submit.local_environment", return_value=({"K": "V"}, ["K"])), \
+             mock.patch("gh_ecosystem.spark_submit.docker_submit", return_value={"status": "success"}) as docker_mock, \
+             mock.patch("gh_ecosystem.spark_submit.cluster_submit", return_value={"status": "success"}) as cluster_mock:
+            run_storage_scan_benchmark(local_cfg, Path("config/local.yml"))
+            docker_mock.assert_called_once()
+            self.assertEqual(docker_mock.call_args.kwargs["job"], "exp-001")
+            docker_cfg = docker_mock.call_args.args[0]
+            self.assertEqual(docker_cfg["experiments"]["exp_001"]["to_hour"], "2024-01-01-2")
+            self.assertEqual(docker_cfg["experiments"]["exp_001"]["event_type"], "WatchEvent")
+            cluster_mock.assert_not_called()
+
+            run_storage_scan_benchmark(cluster_cfg, Path("config/contract-cluster.example.yml"))
+            cluster_mock.assert_called_once()
+            self.assertEqual(cluster_mock.call_args.kwargs["job"], "exp-001")
+            submitted_cfg = cluster_mock.call_args.args[0]
+            self.assertEqual(submitted_cfg["experiments"]["exp_001"]["from_hour"], "2024-01-01-0")
+            self.assertEqual(submitted_cfg["experiments"]["exp_001"]["to_hour"], "2024-01-01-2")
+            self.assertEqual(submitted_cfg["experiments"]["exp_001"]["event_type"], "WatchEvent")
+
+    def test_measure_raw_storage_hadoop_fs_uses_spark_context_and_closes_streams(self):
+        class _FakeSparkSession:
+            """Expose only sparkContext (like real PySpark SparkSession, which has no _gateway)."""
+
+            def __init__(self, sc):
+                self.sparkContext = sc
+
+        fs = mock.MagicMock()
+        fs.exists.return_value = True
+        fs.getFileStatus.return_value.getLen.return_value = 1234
+        raw_stream = mock.MagicMock()
+        fs.open.return_value = raw_stream
+
+        gzip_stream = mock.MagicMock()
+        gzip_stream.read.side_effect = [100, 0, 250, -1]
+
+        jvm = mock.MagicMock()
+        jvm.org.apache.hadoop.fs.FileSystem.get.return_value = fs
+        jvm.java.util.zip.GZIPInputStream.return_value = gzip_stream
+
+        sc = mock.MagicMock()
+        sc._jvm = jvm
+        sc._jsc.hadoopConfiguration.return_value = object()
+        sc._gateway.new_array.return_value = bytearray(1024)
+
+        spark = _FakeSparkSession(sc)
+        sources = [{"hour": "2024-01-01-0", "path": "s3a://raw/2024-01-01-0.json.gz"}]
+        totals = measure_raw_storage(sources, spark=spark)
+        self.assertEqual(totals["compressed_bytes"], 1234)
+        self.assertEqual(totals["uncompressed_bytes"], 350)
+        gzip_stream.close.assert_called_once()
+
+        # Corrupt gzip header closes raw_stream cleanly
+        raw_stream_err = mock.MagicMock()
+        fs.open.return_value = raw_stream_err
+        jvm.java.util.zip.GZIPInputStream.side_effect = RuntimeError("corrupt gzip")
+        with self.assertRaises(RuntimeError):
+            measure_raw_storage(sources, spark=spark)
+        raw_stream_err.close.assert_called_once()
+
+        # Missing Hadoop file raises FileNotFoundError
+        fs.exists.return_value = False
+        with self.assertRaises(FileNotFoundError):
+            measure_raw_storage(sources, spark=spark)
+
+    def test_compute_comparison_metrics_enforces_scope_parity_guards(self):
+        base_kwargs = {
+            "raw_storage": {"compressed_bytes": 1000, "uncompressed_bytes": 4000, "archive_count": 1},
+            "iceberg_storage": {"storage_bytes": 500, "file_count": 1, "record_count": 100},
+            "raw_event_count": 100,
+            "iceberg_event_count": 100,
+            "raw_full_scan_seconds": 1.0,
+            "iceberg_full_scan_seconds": 0.2,
+            "raw_projected_scan_seconds": 0.8,
+            "iceberg_projected_scan_seconds": 0.1,
+            "raw_query_cold_seconds": 1.5,
+            "raw_query_warm_seconds": 1.0,
+            "iceberg_query_cold_seconds": 0.4,
+            "iceberg_query_warm_seconds": 0.25,
+            "result_parity": True,
+        }
+        with self.assertRaises(ValueError):
+            compute_comparison_metrics(**{**base_kwargs, "raw_event_count": 120})
+        with self.assertRaises(ValueError):
+            compute_comparison_metrics(
+                **{
+                    **base_kwargs,
+                    "iceberg_storage": {"storage_bytes": 500, "file_count": 1, "record_count": 200},
+                }
+            )
+
+    def test_compute_comparison_metrics_guards_zero_timing_denominators(self):
+        base_kwargs = {
+            "raw_storage": {"compressed_bytes": 1000, "uncompressed_bytes": 4000, "archive_count": 1},
+            "iceberg_storage": {"storage_bytes": 500, "file_count": 1, "record_count": 100},
+            "raw_event_count": 100,
+            "iceberg_event_count": 100,
+            "raw_full_scan_seconds": 1.0,
+            "iceberg_full_scan_seconds": 0.2,
+            "raw_projected_scan_seconds": 0.8,
+            "iceberg_projected_scan_seconds": 0.1,
+            "raw_query_cold_seconds": 1.5,
+            "raw_query_warm_seconds": 1.0,
+            "iceberg_query_cold_seconds": 0.4,
+            "iceberg_query_warm_seconds": 0.25,
+            "result_parity": True,
+        }
+        for field in ("raw_full_scan_seconds", "iceberg_full_scan_seconds", "iceberg_query_warm_seconds"):
+            with self.assertRaises(ValueError):
+                compute_comparison_metrics(**{**base_kwargs, field: 0.0})
+            with self.assertRaises(ValueError):
+                compute_comparison_metrics(**{**base_kwargs, field: float("nan")})
+        with self.assertRaises(ValueError):
+            compute_comparison_metrics(
+                **{
+                    **base_kwargs,
+                    "raw_storage": {"compressed_bytes": 1000, "uncompressed_bytes": 0, "archive_count": 1},
+                }
+            )
+        with self.assertRaises(ValueError):
+            compute_comparison_metrics(
+                **{
+                    **base_kwargs,
+                    "iceberg_storage": {"storage_bytes": 500, "file_count": 0, "record_count": 100},
+                }
+            )
 
 
 if __name__ == "__main__":

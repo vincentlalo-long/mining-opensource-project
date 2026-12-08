@@ -1,31 +1,19 @@
 """EXP-001: Raw JSON vs Parquet/Iceberg storage, scan, and analytical query benchmark."""
 
 import argparse
-import base64
+import copy
 import gzip
-import importlib.util
 import json
+import math
 import os
-import shutil
 import statistics
-import subprocess
-import sys
-import tempfile
 import time
 from pathlib import Path
 
-# Avoid shadowing stdlib `platform` with `gh_ecosystem/platform.py` when run via spark-submit.
-_PKG_DIR = str(Path(__file__).resolve().parent)
-if sys.path and sys.path[0] == _PKG_DIR:
-    sys.path.pop(0)
-
-import uuid
-
-from gh_ecosystem.bronze import ROOT, select_sources
+from gh_ecosystem.bronze import select_sources
 from gh_ecosystem.ingest import load_config, parse_hour
-from gh_ecosystem.platform import CLUSTER, NAMESPACE, SPARK_IMAGE
 from gh_ecosystem.spark_runtime import create_spark, sql_identifier
-from gh_ecosystem.spark_submit import docker_config, host_path, parse_result, spark_arguments
+from gh_ecosystem.spark_submit import host_path
 
 
 DEFAULT_FROM_HOUR = "2024-01-01-0"
@@ -84,16 +72,71 @@ def _stream_uncompressed_bytes(path):
     return total
 
 
-def measure_raw_storage(sources):
+def _spark_source_path(path):
+    """Preserve URI schemes (e.g. s3a://) for Spark while resolving local host paths."""
+    if "://" in path:
+        return path
+    return str(Path(host_path(path)))
+
+
+def _measure_local_gzip_bytes(local_path):
+    if not local_path.is_file():
+        raise FileNotFoundError(f"Raw archive not found for benchmark: {local_path}")
+    return local_path.stat().st_size, _stream_uncompressed_bytes(local_path)
+
+
+def _measure_hadoop_gzip_bytes(spark, uri_path):
+    """Measure compressed and uncompressed byte sizes for an s3a:// (or Hadoop FS) gzip archive."""
+    sc = spark.sparkContext
+    jvm = sc._jvm
+    conf = sc._jsc.hadoopConfiguration()
+    uri = jvm.java.net.URI(uri_path)
+    fs = jvm.org.apache.hadoop.fs.FileSystem.get(uri, conf)
+    hpath = jvm.org.apache.hadoop.fs.Path(uri)
+    if not fs.exists(hpath):
+        raise FileNotFoundError(f"Raw archive not found on Hadoop FS: {uri_path}")
+    compressed = int(fs.getFileStatus(hpath).getLen())
+    uncompressed = 0
+    buf = sc._gateway.new_array(jvm.byte, 1024 * 1024)
+    raw_stream = fs.open(hpath)
+    gzip_stream = None
+    try:
+        gzip_stream = jvm.java.util.zip.GZIPInputStream(raw_stream, 1024 * 1024)
+        while True:
+            read_bytes = gzip_stream.read(buf)
+            if read_bytes == -1:
+                break
+            uncompressed += read_bytes
+    finally:
+        if gzip_stream is not None:
+            gzip_stream.close()
+        else:
+            raw_stream.close()
+    return compressed, uncompressed
+
+
+def measure_raw_storage(sources, *, spark=None, config=None):
     """Return compressed and uncompressed raw JSON byte totals for the scoped hours."""
     compressed_bytes = 0
     uncompressed_bytes = 0
+    local_raw_dir = None
+    if config and isinstance(config.get("storage"), dict) and config["storage"].get("raw_dir"):
+        local_raw_dir = Path(host_path(config["storage"]["raw_dir"]))
+
     for source in sources:
-        local_path = Path(host_path(source["path"]))
-        if not local_path.is_file():
-            raise FileNotFoundError(f"Raw archive not found for benchmark: {local_path}")
-        compressed_bytes += local_path.stat().st_size
-        uncompressed_bytes += _stream_uncompressed_bytes(local_path)
+        source_path = source["path"]
+        if "://" not in source_path:
+            comp, uncomp = _measure_local_gzip_bytes(Path(host_path(source_path)))
+        elif local_raw_dir is not None and (local_raw_dir / f"{source['hour']}.json.gz").is_file():
+            comp, uncomp = _measure_local_gzip_bytes(local_raw_dir / f"{source['hour']}.json.gz")
+        elif spark is not None:
+            comp, uncomp = _measure_hadoop_gzip_bytes(spark, source_path)
+        else:
+            raise FileNotFoundError(
+                f"Raw archive not found locally for {source_path} and no Spark session is available"
+            )
+        compressed_bytes += comp
+        uncompressed_bytes += uncomp
 
     return {
         "compressed_bytes": compressed_bytes,
@@ -197,6 +240,20 @@ def _metric(metric, value, unit):
     return {"metric": metric, "value": value, "unit": unit, "source_file": None}
 
 
+def _validate_scope_parity(raw_event_count, iceberg_event_count, iceberg_record_count):
+    """Ensure raw JSON and Iceberg/Parquet measurements cover the exact same event scope."""
+    if raw_event_count != iceberg_event_count:
+        raise ValueError(
+            f"Scope parity mismatch between raw JSON and Iceberg: "
+            f"raw_event_count={raw_event_count} != iceberg_event_count={iceberg_event_count}"
+        )
+    if iceberg_record_count != iceberg_event_count:
+        raise ValueError(
+            f"Iceberg file scope parity mismatch: touched Parquet files contain "
+            f"record_count={iceberg_record_count} != scoped iceberg_event_count={iceberg_event_count}"
+        )
+
+
 def compute_comparison_metrics(
     *,
     raw_storage,
@@ -218,8 +275,26 @@ def compute_comparison_metrics(
     """Assemble validated metric dicts from raw and Iceberg benchmark observations."""
     if raw_event_count <= 0 or iceberg_event_count <= 0:
         raise ValueError("Benchmark event counts must be positive")
-    if iceberg_storage["storage_bytes"] <= 0 or raw_storage["compressed_bytes"] <= 0:
-        raise ValueError("Benchmark storage byte counts must be positive")
+    if (
+        iceberg_storage["storage_bytes"] <= 0
+        or iceberg_storage["file_count"] <= 0
+        or raw_storage["compressed_bytes"] <= 0
+        or raw_storage["uncompressed_bytes"] <= 0
+    ):
+        raise ValueError("Benchmark storage byte and file counts must be positive")
+    _validate_scope_parity(raw_event_count, iceberg_event_count, iceberg_storage.get("record_count"))
+    for name, value in (
+        ("raw_full_scan_seconds", raw_full_scan_seconds),
+        ("iceberg_full_scan_seconds", iceberg_full_scan_seconds),
+        ("raw_projected_scan_seconds", raw_projected_scan_seconds),
+        ("iceberg_projected_scan_seconds", iceberg_projected_scan_seconds),
+        ("raw_query_cold_seconds", raw_query_cold_seconds),
+        ("raw_query_warm_seconds", raw_query_warm_seconds),
+        ("iceberg_query_cold_seconds", iceberg_query_cold_seconds),
+        ("iceberg_query_warm_seconds", iceberg_query_warm_seconds),
+    ):
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{name} must be positive and finite, got {value}")
 
     measurements = [
         _metric("raw_json_gz.storage_bytes", raw_storage["compressed_bytes"], "bytes"),
@@ -294,135 +369,40 @@ def compute_comparison_metrics(
     return tuple(measurements)
 
 
-def _kube_command():
-    if shutil.which("kubectl"):
-        probe = subprocess.run(
-            ["kubectl", "config", "current-context"],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        if probe.returncode == 0 and probe.stdout.strip() == f"k3d-{CLUSTER}":
-            return ["kubectl", "-n", NAMESPACE]
-    node = f"k3d-{CLUSTER}-server-0"
-    inspect = subprocess.run(
-        ["docker", "inspect", node], cwd=ROOT, text=True, capture_output=True, check=False
-    )
-    if inspect.returncode == 0:
-        return ["docker", "exec", node, "kubectl", "-n", NAMESPACE]
-    return None
+def _submit_spark_job(config, config_path):
+    """Dispatch EXP-001 through spark_submit (local Docker or k3d cluster)."""
+    from gh_ecosystem import spark_submit
 
+    settings = _exp_settings(config)
+    adapted = copy.deepcopy(config)
+    experiments_cfg = adapted.get("experiments")
+    if not isinstance(experiments_cfg, dict):
+        experiments_cfg = {}
+        adapted["experiments"] = experiments_cfg
+    experiments_cfg["exp_001"] = settings
 
-def _cluster_env_and_ips(config):
-    env = os.environ.copy()
-    kube_cmd = _kube_command()
-    if kube_cmd is not None:
-        for section, fields, secret, secret_keys in (
-            ("storage", ("s3_access_key_env", "s3_secret_key_env"), "minio-credentials", ("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD")),
-            ("iceberg", ("jdbc_user_env", "jdbc_password_env"), "postgres-credentials", ("POSTGRES_USER", "POSTGRES_PASSWORD")),
-        ):
-            missing = [f for f in fields if not env.get(config[section][f])]
-            if missing:
-                res = subprocess.run(
-                    [*kube_cmd, "get", "secret", secret, "-o", "json"],
-                    cwd=ROOT, text=True, capture_output=True, check=False,
-                )
-                if res.returncode == 0:
-                    values = json.loads(res.stdout)["data"]
-                    for f, key in zip(fields, secret_keys):
-                        if f in missing:
-                            env[config[section][f]] = base64.b64decode(values[key]).decode()
-
-    required = [
-        config[section][field]
-        for section, fields in (
-            ("storage", ("s3_access_key_env", "s3_secret_key_env")),
-            ("iceberg", ("jdbc_user_env", "jdbc_password_env")),
-        )
-        for field in fields
-    ]
-    missing = [k for k in required if not env.get(k)]
-    if missing:
-        raise ValueError("Missing credential variables: " + ", ".join(missing) + "; set them or start k3d")
-
-    ips = None
-    network = ["--add-host=host.docker.internal:host-gateway"]
-    if kube_cmd is not None:
-        ips = {}
-        for service in ("minio", "postgres"):
-            res = subprocess.run(
-                [*kube_cmd, "get", "service", service, "-o", "jsonpath={.spec.clusterIP}"],
-                cwd=ROOT, text=True, capture_output=True, check=True,
-            )
-            ips[service] = res.stdout.strip()
-        network = ["--network", f"container:k3d-{CLUSTER}-server-0"]
-    return env, required, ips, network
-
-
-def _run_in_spark_container(config):
-    """Execute EXP-001 inside the pinned Spark Docker image when pyspark is absent on the host."""
-    if subprocess.run(["docker", "image", "inspect", SPARK_IMAGE], capture_output=True, check=False).returncode:
-        raise ValueError(f"Missing {SPARK_IMAGE}; run make up to build the Spark runtime")
-
-    env, credential_names, ips, network = _cluster_env_and_ips(config)
-    adapted = docker_config(config, ips)
-    runtime_dir = ROOT / "data/runtime"
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    # Avoid tempfile.TemporaryDirectory here: on Windows it creates 0700 ACLs that Docker bind mounts map to --x--x--x.
-    temp_dir = runtime_dir / f"exp001-{uuid.uuid4().hex}"
-    temp_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        cfg_file = temp_dir / "config.json"
-        cfg_file.write_text(json.dumps(adapted), encoding="utf-8")
-        temp_dir.chmod(0o755)
-        cfg_file.chmod(0o644)
-
-        command = [
-            "docker", "run", "--rm", *network,
-            "--env", "TZ=UTC",
-            "--env", "PYTHONPATH=/workspace/src",
-            "--mount", f"type=bind,src={ROOT},dst=/workspace",
-            "-w", "/workspace",
-        ]
-        for key in credential_names:
-            command += ["--env", key]
-        for key in ("EXP_001_FROM", "EXP_001_TO", "EXP_001_EVENT_TYPE", "EXP_001_LIMIT", "EXP_001_WARM_RUNS"):
-            if key in env:
-                command += ["--env", key]
-        spark_args = list(spark_arguments(config))
-        if config["spark"]["master"].startswith("local"):
-            idx = spark_args.index("--driver-memory")
-            spark_args[idx + 1] = "2g"
-        command += [
-            SPARK_IMAGE,
-            "/opt/spark/bin/spark-submit",
-            *spark_args,
-            "--conf", "spark.sql.parquet.columnarReaderBatchSize=256",
-            "/workspace/src/gh_ecosystem/bench_storage_scan.py",
-            "--config", "/workspace/" + cfg_file.relative_to(ROOT).as_posix(),
-        ]
-        completed = subprocess.run(
-            command, cwd=ROOT, env=env, text=True, capture_output=True, check=True
-        )
-        return parse_result(completed.stdout, marker="EXP001_RESULT=")
-    finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+    if adapted["spark"]["master"].startswith("local"):
+        env, names = spark_submit.local_environment(adapted)
+        return spark_submit.docker_submit(adapted, config_path, None, env, names, job="exp-001")
+    return spark_submit.cluster_submit(adapted, None, job="exp-001")
 
 
 def run_storage_scan_benchmark(config, config_path, *, spark=None):
-    """Run EXP-001 comparing Raw JSON vs Parquet/Iceberg storage, scan, and query latency."""
-    if spark is None and importlib.util.find_spec("pyspark") is None:
-        return _run_in_spark_container(config)
+    """Run EXP-001 via spark_submit, or in-process when a SparkSession is explicitly injected."""
+    if spark is None:
+        return _submit_spark_job(config, config_path)
+    return execute_storage_scan_benchmark(config, spark=spark)
 
+
+def execute_storage_scan_benchmark(config, *, spark=None):
+    """Execute EXP-001 inside Spark comparing Raw JSON vs Parquet/Iceberg storage, scan, and query latency."""
     from pyspark.sql import functions as F
 
     settings = _exp_settings(config)
     sources = resolve_scope_sources(
         config, from_hour=settings["from_hour"], to_hour=settings["to_hour"]
     )
-    raw_storage = measure_raw_storage(sources)
-    raw_paths = [str(Path(host_path(s["path"]))) for s in sources]
+    raw_paths = [_spark_source_path(s["path"]) for s in sources]
     source_files = [s["source_file"] for s in sources]
 
     catalog = sql_identifier(config["iceberg"]["catalog_name"])
@@ -431,6 +411,7 @@ def run_storage_scan_benchmark(config, config_path, *, spark=None):
     owns_spark = spark is None
     active_spark = create_spark(config, app_name="gh-exp-001-storage-scan") if owns_spark else spark
     try:
+        raw_storage = measure_raw_storage(sources, spark=active_spark, config=config)
         iceberg_storage = measure_iceberg_storage(active_spark, bronze_events_table, source_files)
 
         raw_df = active_spark.read.json(raw_paths)
@@ -448,6 +429,7 @@ def run_storage_scan_benchmark(config, config_path, *, spark=None):
 
         raw_event_count = raw_df.count()
         iceberg_event_count = iceberg_df.count()
+        _validate_scope_parity(raw_event_count, iceberg_event_count, iceberg_storage["record_count"])
 
         raw_full_scan_seconds, _ = _time_noop_scan(raw_df)
         iceberg_full_scan_seconds, _ = _time_noop_scan(iceberg_df)
@@ -505,7 +487,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     config = load_config(args.config)
-    payload = run_storage_scan_benchmark(config, args.config)
+    payload = execute_storage_scan_benchmark(config)
     encoded = json.dumps(payload)
     if args.output_json is not None:
         args.output_json.parent.mkdir(parents=True, exist_ok=True)
