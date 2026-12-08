@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -27,7 +28,7 @@ LOCAL = load_config(ROOT / "config/contract-local.example.yml")
 CLUSTER = load_config(ROOT / "config/contract-cluster.example.yml")
 
 
-def _sample_payload():
+def _sample_payload(*, run_id=None, recorded_at="2026-12-08T00:00:00Z"):
     def _state(layout, compacted, part_count, file_count, total_bytes, small_files, skew, q_files, q_bytes):
         return {
             "table": f"gh_ecosystem.experiments.exp_022_{layout}",
@@ -74,8 +75,8 @@ def _sample_payload():
     return {
         "status": "success",
         "experiment_id": "EXP-022",
-        "run_id": "exp-022-sample",
-        "recorded_at": "2026-12-08T00:00:00Z",
+        "run_id": run_id or str(uuid.uuid4()),
+        "recorded_at": recorded_at,
         "source_table": "gh_ecosystem.silver.events",
         "scope": {
             "event_count": 1000,
@@ -199,23 +200,34 @@ class PartitionExperimentUnitTests(unittest.TestCase):
                 cfg_path = root / f"{label}.yml"
                 cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
 
+                payloads = [
+                    _sample_payload(run_id=f"{label}-run-1", recorded_at="2026-12-08T01:00:00Z"),
+                    _sample_payload(run_id=f"{label}-run-2", recorded_at="2026-12-08T02:00:00Z"),
+                ]
                 self.assertEqual(evidence_path_for_config(cfg), root / expected_name)
                 with patch.object(spark_submit, "local_environment", return_value=({}, [])), \
-                     patch.object(spark_submit, submit_attr, side_effect=lambda *a, **kw: _sample_payload()) as mock_submit:
+                     patch.object(spark_submit, submit_attr, side_effect=payloads) as mock_submit:
                     first = experiments.run_experiment("EXP-022", cfg_path)
                     second = experiments.run_experiment("EXP-022", cfg_path)
 
                 self.assertEqual(mock_submit.call_count, 2)
                 self.assertEqual(mock_submit.call_args.kwargs["job"], "exp-022")
-                self.assertNotEqual(first["run_id"], second["run_id"])
+                self.assertEqual(first["run_id"], f"{label}-run-1")
+                self.assertEqual(second["run_id"], f"{label}-run-2")
+                self.assertEqual(second["recorded_at"], "2026-12-08T02:00:00Z")
                 self.assertEqual(first["rows_written"], 87)
                 self.assertTrue((root / expected_name).exists())
                 saved_json = json.loads((root / expected_name).read_text(encoding="utf-8"))
                 self.assertEqual(saved_json["config"], cfg_path.as_posix())
+                self.assertEqual(saved_json["run_id"], second["run_id"])
+                self.assertEqual(saved_json["recorded_at"], second["recorded_at"])
 
                 rows = read_csv(csv_path, EXPERIMENT_COLUMNS)
                 self.assertEqual(len(rows), 174)
                 self.assertEqual({row["experiment_id"] for row in rows}, {"EXP-022"})
+                second_rows = [row for row in rows if row["run_id"] == saved_json["run_id"]]
+                self.assertEqual(len(second_rows), 87)
+                self.assertEqual({row["recorded_at"] for row in second_rows}, {saved_json["recorded_at"]})
                 self.assertEqual(
                     csv_path.read_text(encoding="utf-8").splitlines()[0],
                     ",".join(EXPERIMENT_COLUMNS),

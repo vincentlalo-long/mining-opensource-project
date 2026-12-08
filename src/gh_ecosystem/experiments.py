@@ -43,6 +43,8 @@ class ExperimentResult:
     source_file: str
     measurements: Sequence[Measurement]
     summary: str = ""
+    run_id: str | None = None
+    recorded_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -317,7 +319,14 @@ def run_experiment(experiment_id, config_path, *, registry=None):
     result = spec.runner(config, Path(config_path))
     if not isinstance(result, ExperimentResult):
         raise ValueError(f"Experiment {experiment_id!r} returned {type(result).__name__}, expected ExperimentResult")
-    return record_measurements(experiment_id, config, config_path, result)
+    return record_measurements(
+        experiment_id,
+        config,
+        config_path,
+        result,
+        run_id=result.run_id,
+        recorded_at=result.recorded_at,
+    )
 
 
 def main(argv=None):

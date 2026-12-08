@@ -6,9 +6,10 @@ import statistics
 import time
 import uuid
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from pathlib import Path
 
+from gh_ecosystem.bronze import bronze_schema, resolve_path
 from gh_ecosystem.ingest import load_config, utc_now
 from gh_ecosystem.silver.driver import _location_clause
 from gh_ecosystem.spark_runtime import create_spark, sql_identifier
@@ -347,24 +348,18 @@ def _benchmark_queries(spark, table, layout, file_entries, targets, *, timed_run
     return results
 
 
-def _recreate_layout_table(spark, config, entity, partition_clause):
+def _recreate_layout_table(spark, config, schema, entity, partition_clause):
     catalog = sql_identifier(config["iceberg"]["catalog_name"])
     namespace = f"{catalog}.{sql_identifier(EXPERIMENTS_NAMESPACE)}"
     spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {namespace}")
     table = f"{namespace}.{sql_identifier(entity)}"
+    columns = ", ".join(
+        f"{sql_identifier(field.name)} {field.dataType.simpleString()}" + ("" if field.nullable else " NOT NULL")
+        for field in schema
+    )
     spark.sql(f"DROP TABLE IF EXISTS {table} PURGE")
     spark.sql(
-        f"CREATE TABLE {table} ("
-        "event_id string NOT NULL, "
-        "event_type string NOT NULL, "
-        "actor_id bigint NOT NULL, "
-        "repo_id bigint NOT NULL, "
-        "org_id bigint, "
-        "created_at timestamp NOT NULL, "
-        "payload string NOT NULL, "
-        "ingested_at timestamp NOT NULL, "
-        "source_file string NOT NULL"
-        ") USING iceberg "
+        f"CREATE TABLE {table} ({columns}) USING iceberg "
         f"PARTITIONED BY ({partition_clause})"
         f"{_location_clause(config, 'silver', entity)} "
         "TBLPROPERTIES ("
@@ -403,6 +398,8 @@ def run_partition_benchmark(config_path, *, spark=None, timed_runs=DEFAULT_TIMED
     from pyspark.sql import functions as F
 
     config = load_config(config_path)
+    contract = load_config(resolve_path(config["inspection"]["contract_path"]))
+    schema = bronze_schema(contract)
     catalog_name = config["iceberg"]["catalog_name"]
     silver_table = _qualified_table(catalog_name, "silver", "events")
     write_tasks = max(int(config["spark"]["shuffle_partitions"]), 4)
@@ -444,7 +441,7 @@ def run_partition_benchmark(config_path, *, spark=None, timed_runs=DEFAULT_TIMED
         tables = {}
 
         for layout, entity, partition_clause in layout_specs:
-            table = _recreate_layout_table(spark, config, entity, partition_clause)
+            table = _recreate_layout_table(spark, config, schema, entity, partition_clause)
             tables[layout] = table.replace("`", "")
 
             build_started = time.perf_counter()
@@ -617,7 +614,13 @@ def payload_to_experiment_result(payload):
         f"day_type_raw={states['day_type_raw']['files']['file_count']}f -> "
         f"day_type_compacted={states['day_type_compacted']['files']['file_count']}f"
     )
-    return ExperimentResult(source_file=source_scope, measurements=tuple(measurements), summary=summary)
+    return ExperimentResult(
+        source_file=source_scope,
+        measurements=tuple(measurements),
+        summary=summary,
+        run_id=payload.get("run_id"),
+        recorded_at=payload.get("recorded_at"),
+    )
 
 
 def evidence_path_for_config(config):

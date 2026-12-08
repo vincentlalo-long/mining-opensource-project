@@ -1,8 +1,8 @@
 {
   "status": "success",
   "experiment_id": "EXP-022",
-  "run_id": "0df0bc93-eda2-4459-8697-6044713e3bed",
-  "recorded_at": "2026-12-08T07:35:22.316258Z",
+  "run_id": "c2418a71-230f-4906-8772-dbfb5dbde11f",
+  "recorded_at": "2026-12-08T08:49:31.820912Z",
   "source_table": "gh_ecosystem.silver.events",
   "scope": {
     "event_count": 468585,
@@ -32,25 +32,25 @@
       "table": "gh_ecosystem.experiments.exp_022_day",
       "partition_spec": "days(created_at)",
       "write_tasks": 32,
-      "build_seconds": 26.545337363000044
+      "build_seconds": 22.752457156000673
     },
     "day_type": {
       "table": "gh_ecosystem.experiments.exp_022_day_type",
       "partition_spec": "days(created_at), event_type",
       "write_tasks": 32,
-      "build_seconds": 52.57589669499998
+      "build_seconds": 47.67817465799999
     }
   },
   "compactions": {
     "day": {
-      "compaction_seconds": 14.074114315000088,
+      "compaction_seconds": 11.610091542000191,
       "target_file_size_bytes": 134217728,
       "rewritten_data_files_count": 64,
       "added_data_files_count": 2,
       "rewritten_bytes_count": 158886603
     },
     "day_type": {
-      "compaction_seconds": 26.407490779,
+      "compaction_seconds": 19.82992432699939,
       "target_file_size_bytes": 134217728,
       "rewritten_data_files_count": 958,
       "added_data_files_count": 30,
@@ -115,20 +115,20 @@
           "partition_matched_bytes": 111598813,
           "rows_returned": 15,
           "top_result_events": 300100,
-          "latency_seconds": 2.3426623840000502,
-          "min_latency_seconds": 1.7885252379999201,
-          "max_latency_seconds": 2.5706210069999997,
+          "latency_seconds": 1.777006363999135,
+          "min_latency_seconds": 1.5647811670005467,
+          "max_latency_seconds": 2.028722101999847,
           "all_latencies_seconds": [
-            2.3426623840000502,
-            1.7885252379999201,
-            2.5706210069999997
+            1.777006363999135,
+            1.5647811670005467,
+            2.028722101999847
           ],
           "spark_scan_metrics": {
             "numDeletes": 0,
             "skippedDeleteFiles": 0,
             "skippedDataFiles": 32,
             "totalDataManifest": 1,
-            "totalPlanningDuration": 20,
+            "totalPlanningDuration": 13,
             "totalDataFileSize": 111598813,
             "indexedDeleteFiles": 0,
             "scannedDeleteManifests": 0,
@@ -154,20 +154,20 @@
           "partition_matched_bytes": 111598813,
           "rows_returned": 50,
           "top_result_events": 146,
-          "latency_seconds": 1.696986958000025,
-          "min_latency_seconds": 1.673285868999983,
-          "max_latency_seconds": 1.7582824240000718,
+          "latency_seconds": 1.5841435619995536,
+          "min_latency_seconds": 1.4707045369996194,
+          "max_latency_seconds": 1.5986860459997843,
           "all_latencies_seconds": [
-            1.696986958000025,
-            1.673285868999983,
-            1.7582824240000718
+            1.5841435619995536,
+            1.4707045369996194,
+            1.5986860459997843
           ],
           "spark_scan_metrics": {
             "numDeletes": 0,
             "skippedDeleteFiles": 0,
             "skippedDataFiles": 32,
             "totalDataManifest": 1,
-            "totalPlanningDuration": 15,
+            "totalPlanningDuration": 11,
             "totalDataFileSize": 111598813,
             "indexedDeleteFiles": 0,
             "scannedDeleteManifests": 0,
@@ -193,20 +193,20 @@
           "partition_matched_bytes": 111598813,
           "rows_returned": 50,
           "top_result_events": 83735,
-          "latency_seconds": 1.5503148650000185,
-          "min_latency_seconds": 1.336063870000089,
-          "max_latency_seconds": 1.6081626479999613,
+          "latency_seconds": 1.3555610919993342,
+          "min_latency_seconds": 1.3097069680006825,
+          "max_latency_seconds": 1.5019722890001503,
           "all_latencies_seconds": [
-            1.5503148650000185,
-            1.6081626479999613,
-            1.336063870000089
+            1.3555610919993342,
+            1.3097069680006825,
+            1.5019722890001503
           ],
           "spark_scan_metrics": {
             "numDeletes": 0,
             "skippedDeleteFiles": 0,
             "skippedDataFiles": 32,
             "totalDataManifest": 1,
-            "totalPlanningDuration": 12,
+            "totalPlanningDuration": 21,
             "totalDataFileSize": 111598813,
             "indexedDeleteFiles": 0,
             "scannedDeleteManifests": 0,
@@ -283,20 +283,20 @@
           "partition_matched_bytes": 110236020,
           "rows_returned": 15,
           "top_result_events": 300100,
-          "latency_seconds": 1.1092405580000104,
-          "min_latency_seconds": 0.9105320299997857,
-          "max_latency_seconds": 1.2753941159999158,
+          "latency_seconds": 0.5908533640003952,
+          "min_latency_seconds": 0.5235416220002662,
+          "max_latency_seconds": 0.718708461999995,
           "all_latencies_seconds": [
-            0.9105320299997857,
-            1.1092405580000104,
-            1.2753941159999158
+            0.5235416220002662,
+            0.5908533640003952,
+            0.718708461999995
           ],
           "spark_scan_metrics": {
             "numDeletes": 0,
             "skippedDeleteFiles": 0,
             "skippedDataFiles": 1,
             "totalDataManifest": 2,
-            "totalPlanningDuration": 12,
+            "totalPlanningDuration": 32,
             "totalDataFileSize": 110236020,
             "indexedDeleteFiles": 0,
             "scannedDeleteManifests": 0,
@@ -322,20 +322,20 @@
           "partition_matched_bytes": 110236020,
           "rows_returned": 50,
           "top_result_events": 146,
-          "latency_seconds": 0.662385458000017,
-          "min_latency_seconds": 0.5962289359999886,
-          "max_latency_seconds": 0.6927204349999556,
+          "latency_seconds": 0.24722630199994455,
+          "min_latency_seconds": 0.19250209600068047,
+          "max_latency_seconds": 0.3508903210004064,
           "all_latencies_seconds": [
-            0.6927204349999556,
-            0.662385458000017,
-            0.5962289359999886
+            0.3508903210004064,
+            0.19250209600068047,
+            0.24722630199994455
           ],
           "spark_scan_metrics": {
             "numDeletes": 0,
             "skippedDeleteFiles": 0,
             "skippedDataFiles": 1,
             "totalDataManifest": 2,
-            "totalPlanningDuration": 25,
+            "totalPlanningDuration": 8,
             "totalDataFileSize": 110236020,
             "indexedDeleteFiles": 0,
             "scannedDeleteManifests": 0,
@@ -361,20 +361,20 @@
           "partition_matched_bytes": 110236020,
           "rows_returned": 50,
           "top_result_events": 83735,
-          "latency_seconds": 0.6786432859998968,
-          "min_latency_seconds": 0.6720684289998644,
-          "max_latency_seconds": 0.898269141000128,
+          "latency_seconds": 0.8321510420000777,
+          "min_latency_seconds": 0.4323671109996212,
+          "max_latency_seconds": 1.0234565539994946,
           "all_latencies_seconds": [
-            0.898269141000128,
-            0.6720684289998644,
-            0.6786432859998968
+            1.0234565539994946,
+            0.4323671109996212,
+            0.8321510420000777
           ],
           "spark_scan_metrics": {
             "numDeletes": 0,
             "skippedDeleteFiles": 0,
             "skippedDataFiles": 1,
             "totalDataManifest": 2,
-            "totalPlanningDuration": 9,
+            "totalPlanningDuration": 6,
             "totalDataFileSize": 110236020,
             "indexedDeleteFiles": 0,
             "scannedDeleteManifests": 0,
@@ -487,20 +487,20 @@
           "partition_matched_bytes": 100649011,
           "rows_returned": 15,
           "top_result_events": 300100,
-          "latency_seconds": 9.057376916000067,
-          "min_latency_seconds": 8.954291011999885,
-          "max_latency_seconds": 9.435430503000134,
+          "latency_seconds": 7.3893748030004645,
+          "min_latency_seconds": 7.101608760999625,
+          "max_latency_seconds": 7.8891794159999336,
           "all_latencies_seconds": [
-            8.954291011999885,
-            9.435430503000134,
-            9.057376916000067
+            7.3893748030004645,
+            7.8891794159999336,
+            7.101608760999625
           ],
           "spark_scan_metrics": {
             "numDeletes": 0,
             "skippedDeleteFiles": 0,
             "skippedDataFiles": 478,
             "totalDataManifest": 1,
-            "totalPlanningDuration": 33,
+            "totalPlanningDuration": 17,
             "totalDataFileSize": 100649011,
             "indexedDeleteFiles": 0,
             "scannedDeleteManifests": 0,
@@ -526,20 +526,20 @@
           "partition_matched_bytes": 770332,
           "rows_returned": 50,
           "top_result_events": 146,
-          "latency_seconds": 0.9570944619999864,
-          "min_latency_seconds": 0.846894452000015,
-          "max_latency_seconds": 0.9669010750003508,
+          "latency_seconds": 0.5679673269996783,
+          "min_latency_seconds": 0.5124959820004733,
+          "max_latency_seconds": 0.5684386430002633,
           "all_latencies_seconds": [
-            0.846894452000015,
-            0.9570944619999864,
-            0.9669010750003508
+            0.5679673269996783,
+            0.5124959820004733,
+            0.5684386430002633
           ],
           "spark_scan_metrics": {
             "numDeletes": 0,
             "skippedDeleteFiles": 0,
             "skippedDataFiles": 926,
             "totalDataManifest": 1,
-            "totalPlanningDuration": 15,
+            "totalPlanningDuration": 14,
             "totalDataFileSize": 770332,
             "indexedDeleteFiles": 0,
             "scannedDeleteManifests": 0,
@@ -565,20 +565,20 @@
           "partition_matched_bytes": 30729421,
           "rows_returned": 50,
           "top_result_events": 83735,
-          "latency_seconds": 1.1682239420001679,
-          "min_latency_seconds": 1.0408466940002654,
-          "max_latency_seconds": 1.218371206000029,
+          "latency_seconds": 0.7547066970000742,
+          "min_latency_seconds": 0.5866153560000384,
+          "max_latency_seconds": 0.7690362690000256,
           "all_latencies_seconds": [
-            1.0408466940002654,
-            1.218371206000029,
-            1.1682239420001679
+            0.7547066970000742,
+            0.5866153560000384,
+            0.7690362690000256
           ],
           "spark_scan_metrics": {
             "numDeletes": 0,
             "skippedDeleteFiles": 0,
             "skippedDataFiles": 926,
             "totalDataManifest": 1,
-            "totalPlanningDuration": 14,
+            "totalPlanningDuration": 9,
             "totalDataFileSize": 30729421,
             "indexedDeleteFiles": 0,
             "scannedDeleteManifests": 0,
@@ -691,20 +691,20 @@
           "partition_matched_bytes": 96787865,
           "rows_returned": 15,
           "top_result_events": 300100,
-          "latency_seconds": 0.667773046000093,
-          "min_latency_seconds": 0.5367631170001914,
-          "max_latency_seconds": 0.7825476960001652,
+          "latency_seconds": 0.542724986000394,
+          "min_latency_seconds": 0.5336488670000108,
+          "max_latency_seconds": 0.6732650370004194,
           "all_latencies_seconds": [
-            0.7825476960001652,
-            0.5367631170001914,
-            0.667773046000093
+            0.6732650370004194,
+            0.5336488670000108,
+            0.542724986000394
           ],
           "spark_scan_metrics": {
             "numDeletes": 0,
             "skippedDeleteFiles": 0,
             "skippedDataFiles": 15,
             "totalDataManifest": 2,
-            "totalPlanningDuration": 7,
+            "totalPlanningDuration": 6,
             "totalDataFileSize": 96787865,
             "indexedDeleteFiles": 0,
             "scannedDeleteManifests": 0,
@@ -730,20 +730,20 @@
           "partition_matched_bytes": 635538,
           "rows_returned": 50,
           "top_result_events": 146,
-          "latency_seconds": 0.2124800609999511,
-          "min_latency_seconds": 0.15668080100022053,
-          "max_latency_seconds": 0.347237640000003,
+          "latency_seconds": 0.21449837100044533,
+          "min_latency_seconds": 0.1444029819995194,
+          "max_latency_seconds": 0.23390417999962665,
           "all_latencies_seconds": [
-            0.347237640000003,
-            0.15668080100022053,
-            0.2124800609999511
+            0.23390417999962665,
+            0.21449837100044533,
+            0.1444029819995194
           ],
           "spark_scan_metrics": {
             "numDeletes": 0,
             "skippedDeleteFiles": 0,
             "skippedDataFiles": 29,
             "totalDataManifest": 2,
-            "totalPlanningDuration": 8,
+            "totalPlanningDuration": 6,
             "totalDataFileSize": 635538,
             "indexedDeleteFiles": 0,
             "scannedDeleteManifests": 0,
@@ -769,20 +769,20 @@
           "partition_matched_bytes": 29701680,
           "rows_returned": 50,
           "top_result_events": 83735,
-          "latency_seconds": 0.2726744050000889,
-          "min_latency_seconds": 0.2564756859997033,
-          "max_latency_seconds": 0.27789355499999147,
+          "latency_seconds": 0.2850836050001817,
+          "min_latency_seconds": 0.263404502999947,
+          "max_latency_seconds": 0.3827610819998881,
           "all_latencies_seconds": [
-            0.2564756859997033,
-            0.2726744050000889,
-            0.27789355499999147
+            0.263404502999947,
+            0.3827610819998881,
+            0.2850836050001817
           ],
           "spark_scan_metrics": {
             "numDeletes": 0,
             "skippedDeleteFiles": 0,
             "skippedDataFiles": 29,
             "totalDataManifest": 2,
-            "totalPlanningDuration": 9,
+            "totalPlanningDuration": 6,
             "totalDataFileSize": 29701680,
             "indexedDeleteFiles": 0,
             "scannedDeleteManifests": 0,
@@ -803,6 +803,6 @@
       }
     }
   },
-  "driver_job": "exp-022-63e9bf3c2c",
+  "driver_job": "exp-022-9cbe4ddfd8",
   "config": "config/contract-cluster.example.yml"
 }
