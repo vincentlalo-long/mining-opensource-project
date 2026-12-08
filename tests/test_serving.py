@@ -3,6 +3,8 @@
 import base64
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -120,6 +122,22 @@ class ServingTests(unittest.TestCase):
         with mock.patch.object(serving, "run", return_value="no marker here"):
             with self.assertRaises(RuntimeError):
                 serving.bootstrap_superset()
+
+    def test_bootstrap_loader_executes_script_with_spec_from_stdin(self):
+        script = (
+            "import json\n"
+            "assert __name__ == '__main__'\n"
+            "print('GOT=' + json.dumps(BOOTSTRAP_SPEC, sort_keys=True))\n"
+        )
+        envelope = json.dumps({"script": script, "spec": {"dashboard": "ok", "count": 8}})
+        completed = subprocess.run(
+            [sys.executable, "-c", serving._BOOTSTRAP_LOADER],
+            input=envelope,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.assertEqual(completed.stdout.strip(), 'GOT={"count": 8, "dashboard": "ok"}')
 
     def test_serve_writes_issue_19_evidence_and_fails_on_empty_chart(self):
         from gh_ecosystem import serving_spec

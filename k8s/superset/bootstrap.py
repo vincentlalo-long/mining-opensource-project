@@ -245,14 +245,10 @@ def provision(api, spec):
 def main():
     spec = globals().get("BOOTSTRAP_SPEC")
     if spec is None:
-        encoded = os.environ.get("SUPERSET_BOOTSTRAP_SPEC_B64")
-        if encoded:
-            spec = json.loads(base64.b64decode(encoded).decode("utf-8"))
-        else:
-            raw = sys.stdin.read().strip()
-            if not raw:
-                raise RuntimeError("Missing bootstrap spec on stdin or SUPERSET_BOOTSTRAP_SPEC_B64")
-            spec = json.loads(raw)
+        raw = sys.stdin.read().strip()
+        if not raw:
+            raise RuntimeError("Missing bootstrap spec on stdin")
+        spec = json.loads(raw)
     api = _make_api_client()
     result = provision(api, spec)
     print("SERVING_BOOTSTRAP_JSON=" + base64.b64encode(json.dumps(result).encode("utf-8")).decode("ascii"))
