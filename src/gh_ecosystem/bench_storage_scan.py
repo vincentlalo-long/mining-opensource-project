@@ -19,6 +19,8 @@ _PKG_DIR = str(Path(__file__).resolve().parent)
 if sys.path and sys.path[0] == _PKG_DIR:
     sys.path.pop(0)
 
+import uuid
+
 from gh_ecosystem.bronze import ROOT, select_sources
 from gh_ecosystem.ingest import load_config, parse_hour
 from gh_ecosystem.platform import CLUSTER, NAMESPACE, SPARK_IMAGE
@@ -367,8 +369,10 @@ def _run_in_spark_container(config):
     adapted = docker_config(config, ips)
     runtime_dir = ROOT / "data/runtime"
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=runtime_dir) as temporary:
-        temp_dir = Path(temporary)
+    # Avoid tempfile.TemporaryDirectory here: on Windows it creates 0700 ACLs that Docker bind mounts map to --x--x--x.
+    temp_dir = runtime_dir / f"exp001-{uuid.uuid4().hex}"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    try:
         cfg_file = temp_dir / "config.json"
         cfg_file.write_text(json.dumps(adapted), encoding="utf-8")
         temp_dir.chmod(0o755)
@@ -402,6 +406,8 @@ def _run_in_spark_container(config):
             command, cwd=ROOT, env=env, text=True, capture_output=True, check=True
         )
         return parse_result(completed.stdout, marker="EXP001_RESULT=")
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def run_storage_scan_benchmark(config, config_path, *, spark=None):
@@ -420,12 +426,12 @@ def run_storage_scan_benchmark(config, config_path, *, spark=None):
     source_files = [s["source_file"] for s in sources]
 
     catalog = sql_identifier(config["iceberg"]["catalog_name"])
-    silver_events_table = f"{catalog}.{sql_identifier('silver')}.{sql_identifier('events')}"
+    bronze_events_table = f"{catalog}.{sql_identifier('bronze')}.{sql_identifier('events')}"
 
     owns_spark = spark is None
     active_spark = create_spark(config, app_name="gh-exp-001-storage-scan") if owns_spark else spark
     try:
-        iceberg_storage = measure_iceberg_storage(active_spark, silver_events_table, source_files)
+        iceberg_storage = measure_iceberg_storage(active_spark, bronze_events_table, source_files)
 
         raw_df = active_spark.read.json(raw_paths)
         raw_projected_df = raw_df.select(
@@ -435,7 +441,7 @@ def run_storage_scan_benchmark(config, config_path, *, spark=None):
         )
         raw_projected_df.createOrReplaceTempView("exp001_raw_events")
 
-        iceberg_df = active_spark.table(silver_events_table).where(F.col("source_file").isin(source_files))
+        iceberg_df = active_spark.table(bronze_events_table).where(F.col("source_file").isin(source_files))
         iceberg_df.select("event_type", "repo_id", "actor_id").createOrReplaceTempView(
             "exp001_iceberg_events"
         )
