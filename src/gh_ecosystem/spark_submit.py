@@ -56,6 +56,15 @@ JOB_SPECS = {
         "supports_hour": False,
         "recorder": record_gold_evidence,
     },
+    "exp-022": {
+        "script": "jobs/run_exp_022.py",
+        "runtime_script": "run_exp_022.py",
+        "marker": "EXP_022_RESULT=",
+        "evidence_section": None,
+        "needs_manifest": False,
+        "supports_hour": False,
+        "recorder": None,
+    },
 }
 
 
@@ -168,7 +177,7 @@ def check_trino_count(result, count):
 def _adapt_container_paths(adapted, job):
     adapted["inspection"]["experiments_path"] = f"/tmp/{job}/experiments.csv"
     section = job_spec(job)["evidence_section"]
-    if section in adapted:
+    if section and section in adapted:
         adapted[section]["evidence_path"] = f"/tmp/{job}/evidence.json"
     return adapted
 
@@ -438,7 +447,8 @@ def verify_trino(config, result, job="bronze"):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--job", choices=sorted(JOB_SPECS), default="bronze")
+    pipeline_jobs = sorted(name for name, spec in JOB_SPECS.items() if spec["recorder"] is not None)
+    parser.add_argument("--job", choices=pipeline_jobs, default="bronze")
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--hour")
     args = parser.parse_args(argv)
