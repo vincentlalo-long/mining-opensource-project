@@ -128,7 +128,7 @@ gold: ## silver -> gold Iceberg metric tables (volume, activity, contributors an
 	$(call require,jobs/build_gold.py)
 	$(PY) -m gh_ecosystem.spark_submit --job gold --config $(CONFIG)
 
-serve: ## verify Spark-written gold table in Trino and bootstrap the Superset chart
+serve: ## verify all gold tables in Trino and provision the Superset dashboard
 	$(call require,src/gh_ecosystem/serving.py)
 	$(PY) -m gh_ecosystem.serving --config $(CONFIG) --hour $(SMOKE_HOUR)
 
