@@ -409,12 +409,13 @@ class RunExperimentTests(unittest.TestCase):
                 run_experiment("EXP-FAKE", config_path, registry=registry)
             self.assertEqual(called, [])
 
-    def test_run_experiment_rejects_unknown_id_including_unregistered_exp_001(self):
+    def test_run_experiment_rejects_unknown_id(self):
         with tempfile.TemporaryDirectory() as directory:
             csv_path = Path(directory) / "data" / "experiments.csv"
             config_path = _write_config(directory, csv_path)
             with self.assertRaises(ValueError) as raised:
-                run_experiment("EXP-001", config_path)
+                run_experiment("EXP-999", config_path)
+            self.assertIn("EXP-001", str(raised.exception))
             self.assertIn("EXP-002", str(raised.exception))
             self.assertFalse(csv_path.exists())
 
