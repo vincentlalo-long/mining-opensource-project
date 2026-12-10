@@ -23,6 +23,7 @@ from pathlib import Path
 
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, load_config, utc_now
 from gh_ecosystem.partition_experiment import run_partition_experiment
+from gh_ecosystem.scale_experiment import run_scale_experiment
 from gh_ecosystem.spark_submit import host_path
 
 
@@ -294,6 +295,11 @@ EXPERIMENTS = {
         experiment_id="EXP-022",
         description="Partition layout A/B (day vs day+event_type) and Iceberg compaction benchmark (#22)",
         runner=run_partition_experiment,
+    ),
+    "EXP-023": ExperimentSpec(
+        experiment_id="EXP-023",
+        description="Multi-scale (10M -> 50M -> 100M+ events) Spark benchmark and execution-plan analysis (#23)",
+        runner=run_scale_experiment,
     ),
 }
 
