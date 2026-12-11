@@ -196,6 +196,26 @@ class ScaleExperimentUnitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "100000000"):
             select_scale_slices(small_days, require_full_scales=True)
 
+    def test_select_scale_slices_never_mislabels_unreached_50m_or_100m_targets(self):
+        mid_days = [{"event_date": f"2024-01-{day:02d}", "event_count": 4_000_000} for day in range(1, 6)]
+        mode, slices = select_scale_slices(mid_days)
+        self.assertEqual(mode, "target_scales")
+        self.assertEqual([s["label"] for s in slices], ["scale_10m"])
+        self.assertEqual(slices[0]["expected_events"], 12_000_000)
+
+        fifty_m_days = [{"event_date": f"2024-01-{day:02d}", "event_count": 4_000_000} for day in range(1, 16)]
+        mode_50, slices_50 = select_scale_slices(fifty_m_days)
+        self.assertEqual(mode_50, "target_scales")
+        self.assertEqual([s["label"] for s in slices_50], ["scale_10m", "scale_50m"])
+        self.assertEqual(slices_50[1]["expected_events"], 52_000_000)
+
+    def test_exp_023_cluster_example_config_enforces_silver_and_two_workers(self):
+        cfg = load_config(ROOT / "config/exp-023-cluster.example.yml")
+        self.assertEqual(resolve_source_table(cfg), ("silver", "events"))
+        self.assertTrue(cfg["scale"]["require_full_scales"])
+        self.assertEqual(cfg["spark"]["executor_instances"], 2)
+        self.assertEqual(cfg["spark"]["shuffle_partitions"], 128)
+
     def test_summarize_task_durations_computes_percentiles_and_skew(self):
         stats = summarize_task_durations([100, 100, 100, 100, 500])
         self.assertEqual(stats["task_count"], 5)
@@ -208,8 +228,15 @@ class ScaleExperimentUnitTests(unittest.TestCase):
         payload = _sample_scale_payload()
         analysis = analyze_scaling_and_dominant_cost(payload["scale_runs"])
         self.assertEqual(analysis["dominant_cost"], "shuffle")
-        self.assertEqual(analysis["scaling_behavior"], "sublinear")
+        self.assertEqual(analysis["scaling_behavior"], "sublinear_throughput")
         self.assertLess(analysis["throughput_efficiency_ratio"], 0.85)
+
+        fast_runs = copy.deepcopy(payload["scale_runs"])
+        fast_runs[-1]["throughput_events_per_second"] = fast_runs[0]["throughput_events_per_second"] * 1.5
+        self.assertEqual(
+            analyze_scaling_and_dominant_cost(fast_runs)["scaling_behavior"],
+            "near_linear_or_superlinear_throughput",
+        )
 
         spill_runs = copy.deepcopy(payload["scale_runs"])
         spill_runs[-1]["memory_bytes_spilled"] = 20_000_000_000

@@ -1,0 +1,82 @@
+{
+  "contract_version": "v1",
+  "source": {
+    "base_url": "https://data.gharchive.org"
+  },
+  "ingestion": {
+    "max_attempts": 3,
+    "retry_initial_seconds": 1,
+    "retry_max_seconds": 8
+  },
+  "storage": {
+    "raw_dir": "/workspace/data/raw",
+    "buckets": {
+      "raw": "raw",
+      "bronze": "bronze",
+      "silver": "silver",
+      "gold": "gold"
+    },
+    "s3_endpoint": "http://minio:9000",
+    "s3_region": "us-east-1",
+    "s3_path_style_access": true,
+    "s3_access_key_env": "AWS_ACCESS_KEY_ID",
+    "s3_secret_key_env": "AWS_SECRET_ACCESS_KEY",
+    "spark_raw_dir": "s3a://raw"
+  },
+  "spark": {
+    "master": "spark://spark-master:7077",
+    "session_timezone": "UTC",
+    "shuffle_partitions": 128,
+    "driver_memory": "1g",
+    "executor_memory": "1536m",
+    "executor_cores": 2,
+    "executor_instances": 2,
+    "job_timeout_seconds": 3600,
+    "driver_memory_overhead": "512m",
+    "cache_batch_rows": 128
+  },
+  "iceberg": {
+    "catalog_name": "gh_ecosystem",
+    "catalog_type": "jdbc",
+    "jdbc_uri": "jdbc:postgresql://postgres:5432/iceberg_catalog",
+    "jdbc_user_env": "ICEBERG_JDBC_USER",
+    "jdbc_password_env": "ICEBERG_JDBC_PASSWORD",
+    "warehouse": "s3://bronze/warehouse",
+    "file_format": "parquet"
+  },
+  "inspection": {
+    "chunk_bytes": 1048576,
+    "timeout_seconds": 120,
+    "manifest_path": "/workspace/data/raw/inspection_manifest.csv",
+    "fields_path": "/workspace/results/schema_fields.csv",
+    "event_types_path": "/workspace/results/event_types.csv",
+    "evidence_path": "/workspace/results/issue_1_sample.json",
+    "experiments_path": "/workspace/results/experiments.csv",
+    "contract_path": "src/gh_ecosystem/event_contract_v1.json",
+    "cluster_config_path": "config/exp-023-cluster.example.yml"
+  },
+  "capacity": {
+    "sample_hours": 24,
+    "planning_days": [
+      1,
+      7,
+      30
+    ],
+    "raw_budget_bytes": 68719476736,
+    "evidence_path": "/workspace/results/issue_3_capacity.json"
+  },
+  "bronze": {
+    "evidence_path": "results/issue_13_bronze_cluster.json",
+    "trino_url": "http://trino:8080"
+  },
+  "silver": {
+    "evidence_path": "results/issue_15_silver_cluster.json"
+  },
+  "gold": {
+    "evidence_path": "results/issue_16_gold_cluster.json"
+  },
+  "scale": {
+    "source_table": "silver.events",
+    "require_full_scales": true
+  }
+}

@@ -115,10 +115,10 @@ def select_scale_slices(
         slices = []
         seen_end_dates = set()
         for label, target in target_scales:
-            if total_events < target and slices and len(ordered) == slices[-1]["day_count"]:
+            if total_events < target:
                 continue
             prefix = _prefix_for_target(target)
-            if prefix["max_date"] in seen_end_dates and prefix["expected_events"] < target:
+            if prefix["max_date"] in seen_end_dates:
                 continue
             seen_end_dates.add(prefix["max_date"])
             slices.append({"label": label, **prefix})
@@ -215,9 +215,9 @@ def analyze_scaling_and_dominant_cost(scale_runs: list[dict]) -> dict:
     if len(scale_runs) == 1:
         scaling_behavior = "single_scale"
     elif efficiency_ratio >= 0.85:
-        scaling_behavior = "near_linear_or_superlinear"
+        scaling_behavior = "near_linear_or_superlinear_throughput"
     else:
-        scaling_behavior = "sublinear"
+        scaling_behavior = "sublinear_throughput"
 
     return {
         "dominant_cost": dominant_cost,
@@ -434,11 +434,14 @@ def _extract_execution_plan_metrics(df) -> dict:
     sort_count = 0
     batch_scan_lines: list[str] = []
 
-    visited: set[str] = set()
+    jvm_system = getattr(getattr(df.sparkSession, "_jvm", None), "java", None)
+    identity_hash = getattr(getattr(jvm_system, "lang", None), "System", None)
+
+    visited: set[int] = set()
     stack = [root_plan]
     while stack:
         node = stack.pop()
-        node_id = str(node.hashCode())
+        node_id = int(identity_hash.identityHashCode(node)) if identity_hash is not None else int(node.hashCode())
         if node_id in visited:
             continue
         visited.add(node_id)
