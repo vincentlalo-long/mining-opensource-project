@@ -364,6 +364,33 @@ class SilverSparkTests(unittest.TestCase):
         self.assertEqual([r.event_id for r in self.spark.table("gh_ecosystem.silver.push_events").collect()], ["good"])
         self.assertEqual(self.spark.table("gh_ecosystem.silver.fork_events").count(), 0)
 
+    def test_empty_redacted_payload_is_retained_with_null_typed_fields(self):
+        # Pre-create an existing Iceberg typed table with legacy NOT NULL payload columns
+        # to verify ALTER TABLE ... DROP NOT NULL evolution works before overwrite.
+        self.spark.sql("CREATE NAMESPACE IF NOT EXISTS gh_ecosystem.silver")
+        self.spark.sql("DROP TABLE IF EXISTS gh_ecosystem.silver.issue_comment_events PURGE")
+        self.spark.sql(
+            "CREATE TABLE gh_ecosystem.silver.issue_comment_events ("
+            "event_id string NOT NULL, event_type string NOT NULL, actor_id bigint NOT NULL, "
+            "repo_id bigint NOT NULL, org_id bigint, created_at timestamp NOT NULL, "
+            "action string NOT NULL, issue_id bigint NOT NULL, issue_number bigint NOT NULL, "
+            "comment_id bigint NOT NULL, comment_body string, pull_request_url string"
+            ") USING iceberg PARTITIONED BY (days(created_at))"
+        )
+        t0 = datetime(2024, 1, 7, 22, 35, tzinfo=timezone.utc)
+        ing0 = datetime(2024, 1, 8, 0, 0, tzinfo=timezone.utc)
+        self.seed_bronze([
+            ("e_ok", "PushEvent", 1, 10, None, t0, '{"push_id":10,"size":1,"commits":[]}', ing0, "https://data.gharchive.org/2024-01-07-22.json.gz"),
+            ("34634096758", "IssueCommentEvent", 2, 20, None, t0, "{}", ing0, "https://data.gharchive.org/2024-01-07-22.json.gz"),
+        ])
+        result = silver_driver.build_silver(self.config_path, spark=self.spark)
+        self.assertEqual(result["silver_events_written"], 2)
+        self.assertEqual(result["typed_events"]["IssueCommentEvent"]["table_count"], 1)
+        row = self.spark.table("gh_ecosystem.silver.issue_comment_events").first()
+        self.assertEqual(row.event_id, "34634096758")
+        self.assertIsNone(row.action)
+        self.assertIsNone(row.issue_id)
+
 
 if __name__ == "__main__":
     unittest.main()

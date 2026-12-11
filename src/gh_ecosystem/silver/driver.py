@@ -82,10 +82,12 @@ def deduplicate_records(records):
 def typed_event_schema(table, common_schema):
     from pyspark.sql.types import BooleanType, LongType, StringType, StructField, StructType
     kinds = {"string": StringType, "bigint": LongType, "boolean": BooleanType}
+    # Payload columns are nullable in Iceberg typed tables to accommodate real GH Archive
+    # redacted/empty "{}" payloads while preserving 1-to-1 row counts with silver.events.
     return StructType([
         *(common_schema[name] for name in table["common_columns"]),
         *(
-            StructField(name, kinds[spec["type"]](), spec["nullable"])
+            StructField(name, kinds[spec["type"]](), True)
             for name, spec in table["payload_columns"].items()
         ),
     ])
@@ -111,9 +113,107 @@ def _hash_partition(rows):
         yield record
 
 
-def _extract_typed_partition(rows, table):
-    for row in rows:
-        yield extract_typed_event(row.asDict(recursive=False), table)
+def _payload_json_schema(table):
+    """Build a nested Spark StructType matching table['payload_columns'] plus _corrupt_record."""
+    from pyspark.sql.types import ArrayType, BooleanType, LongType, StringType, StructField, StructType
+
+    kinds = {"string": StringType, "bigint": LongType, "boolean": BooleanType}
+    tree = {}
+
+    def _insert(node, parts, dtype):
+        head = parts[0]
+        if len(parts) == 1:
+            node[head] = dtype
+            return
+        child = node.setdefault(head, {})
+        if not isinstance(child, dict):
+            raise ValueError(f"Conflicting JSON path at {head!r}")
+        _insert(child, parts[1:], dtype)
+
+    for spec in table["payload_columns"].values():
+        dtype = ArrayType(StringType()) if spec.get("transform") == "array_length" else kinds[spec["type"]]()
+        _insert(tree, spec["source"].split("."), dtype)
+
+    def _to_struct(node):
+        fields = []
+        for name, value in sorted(node.items()):
+            field_type = _to_struct(value) if isinstance(value, dict) else value
+            fields.append(StructField(name, field_type, True))
+        return StructType(fields)
+
+    root = _to_struct(tree)
+    return StructType([*root.fields, StructField("_corrupt_record", StringType(), True)])
+
+
+def _typed_native_frame(source_rows, table):
+    """Extract typed columns via Spark SQL JVM JSON parser."""
+    from pyspark.sql import functions as F
+
+    json_schema = _payload_json_schema(table)
+    parsed_df = source_rows.withColumn(
+        "_parsed",
+        F.from_json(
+            F.col("payload"),
+            json_schema,
+            {"mode": "PERMISSIVE", "columnNameOfCorruptRecord": "_corrupt_record"},
+        ),
+    )
+
+    select_exprs = [F.col(name) for name in table["common_columns"]]
+    for col_name, spec in table["payload_columns"].items():
+        expr = F.col("_parsed")
+        for part in spec["source"].split("."):
+            expr = expr.getField(part)
+        if spec.get("transform") == "array_length":
+            out_expr = F.when(expr.isNull(), F.lit(None).cast("bigint")).otherwise(F.size(expr).cast("bigint"))
+        else:
+            out_expr = expr
+        select_exprs.append(out_expr.alias(col_name))
+
+    return parsed_df.select(*select_exprs)
+
+
+def _validate_all_typed_single_pass(deduped, typed_specs, source_counts):
+    """Validate all typed event payloads in ONE pass over deduped (zero DISK_ONLY cache)."""
+    from pyspark.sql import functions as F
+
+    active_specs = [t for t in typed_specs if source_counts.get(t["event_type"], 0)]
+    if not active_specs:
+        return
+
+    is_empty_payload = F.trim(F.col("payload")) == F.lit("{}")
+    suspect_expr = F.lit(False)
+    for table in active_specs:
+        json_schema = _payload_json_schema(table)
+        parsed = F.from_json(
+            F.col("payload"),
+            json_schema,
+            {"mode": "PERMISSIVE", "columnNameOfCorruptRecord": "_corrupt_record"},
+        )
+        invalid = parsed.isNull() | parsed.getField("_corrupt_record").isNotNull()
+        for spec in table["payload_columns"].values():
+            if not spec["nullable"]:
+                expr = parsed
+                for part in spec["source"].split("."):
+                    expr = expr.getField(part)
+                invalid = invalid | ((~is_empty_payload) & expr.isNull())
+        suspect_expr = F.when(F.col("event_type") == table["event_type"], invalid).otherwise(suspect_expr)
+
+    active_types = [t["event_type"] for t in active_specs]
+    spec_by_type = {t["event_type"]: t for t in active_specs}
+    bad_rows = (
+        deduped.where(F.col("event_type").isin(active_types))
+        .where(suspect_expr)
+        .select("event_id", "event_type", "actor_id", "repo_id", "org_id", "created_at", "payload")
+        .limit(1)
+        .collect()
+    )
+    if bad_rows:
+        record = bad_rows[0].asDict(recursive=False)
+        extract_typed_event(record, spec_by_type[record["event_type"]])
+        raise ValueError(
+            f"{record['event_type']} event_id={record['event_id']} payload failed Spark JSON validation"
+        )
 
 
 def _ensure_silver_tables(spark, config, contract):
@@ -161,6 +261,13 @@ def _ensure_typed_table(spark, config, table, schema):
         f"{_location_clause(config, zone, entity)} "
         "TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet')"
     )
+    # Evolve existing Iceberg typed tables whose payload columns were previously NOT NULL.
+    payload_cols = set(table.get("payload_columns", ()))
+    for existing_field in spark.table(identifier).schema:
+        if existing_field.name in payload_cols and not existing_field.nullable:
+            spark.sql(
+                f"ALTER TABLE {identifier} ALTER COLUMN {sql_identifier(existing_field.name)} DROP NOT NULL"
+            )
     return identifier
 
 
@@ -214,7 +321,7 @@ def build_silver(config_path, *, spark=None):
     """Build the common, typed and conflict Iceberg tables from bronze.events."""
     from pyspark import StorageLevel
     from pyspark.sql import Window, functions as F
-    from pyspark.sql.types import StringType, StructField, StructType
+    from pyspark.sql.types import ArrayType, LongType, StringType, StructField, StructType
 
     config = load_config(config_path)
     contract = load_config(resolve_path(config["inspection"]["contract_path"]))
@@ -225,90 +332,107 @@ def build_silver(config_path, *, spark=None):
 
     owns_session = spark is None
     spark = create_spark(config, app_name="gh-silver") if owns_session else spark
-    hashed = None
-    deduped = None
-    typed = {}
+    dup_ids = None
+    dup_hashed = None
+    dup_winners = None
     conflicts_df = None
     package_resource = None
 
     try:
-        package_resource = distribute_package(spark)
         bronze_df = spark.table(bronze_table)
         bronze_columns = list(contract["bronze"]["columns"].keys())
         bronze_df = bronze_df.select(*bronze_columns)
 
-        common_schema = bronze_schema(contract)
-        hashed_schema = StructType([
-            *common_schema.fields,
-            StructField("_content_hash", StringType(), False),
-        ])
-        hashed = spark.createDataFrame(
-            bronze_df.rdd.mapPartitions(_hash_partition),
-            hashed_schema,
-        ).persist(StorageLevel.DISK_ONLY)
-
-        total_bronze_records = hashed.count()
+        total_bronze_records = bronze_df.count()
         if not total_bronze_records:
             raise ValueError(f"No bronze records found in {bronze_table.replace('`', '')}")
 
-        # Global deduplication per contract dedup_winner
-        winner_window = Window.partitionBy("event_id").orderBy(
-            F.col("ingested_at").asc(),
-            F.col("source_file").asc(),
-            F.col("_content_hash").asc(),
-        )
-        deduped = (
-            hashed.withColumn("_rn", F.row_number().over(winner_window))
-            .where(F.col("_rn") == 1)
-            .drop("_rn", "_content_hash")
-            .persist(StorageLevel.DISK_ONLY)
-        )
+        common_schema = bronze_schema(contract)
+        conflicts_schema = StructType([
+            StructField("event_id", StringType(), False),
+            StructField("occurrences", LongType(), False),
+            StructField("distinct_hashes", ArrayType(StringType()), False),
+            StructField("source_files", ArrayType(StringType()), False),
+        ])
 
-        conflicts_df = (
-            hashed.groupBy("event_id")
-            .agg(
-                F.count(F.lit(1)).alias("occurrences"),
-                F.array_sort(F.collect_set("_content_hash")).alias("distinct_hashes"),
-                F.collect_list("source_file").alias("source_files"),
+        # Two-branch deduplication: scan only event_id first so unique rows (~99.9%+)
+        # bypass Python hashing, Window shuffle, and DISK_ONLY caching completely.
+        dup_ids = (
+            bronze_df.groupBy("event_id")
+            .count()
+            .where(F.col("count") > 1)
+            .select("event_id")
+            .persist(StorageLevel.MEMORY_AND_DISK)
+        )
+        has_duplicates = dup_ids.limit(1).count() > 0
+
+        if has_duplicates:
+            package_resource = distribute_package(spark)
+            hashed_schema = StructType([
+                *common_schema.fields,
+                StructField("_content_hash", StringType(), False),
+            ])
+            dup_bronze = bronze_df.join(dup_ids, on="event_id", how="left_semi")
+            dup_hashed = spark.createDataFrame(
+                dup_bronze.rdd.mapPartitions(_hash_partition),
+                hashed_schema,
+            ).persist(StorageLevel.MEMORY_AND_DISK)
+
+            winner_window = Window.partitionBy("event_id").orderBy(
+                F.col("ingested_at").asc(),
+                F.col("source_file").asc(),
+                F.col("_content_hash").asc(),
             )
-            .where(F.size("distinct_hashes") > 1)
-            .persist(StorageLevel.DISK_ONLY)
-        )
+            dup_winners = (
+                dup_hashed.withColumn("_rn", F.row_number().over(winner_window))
+                .where(F.col("_rn") == 1)
+                .drop("_rn", "_content_hash")
+                .persist(StorageLevel.MEMORY_AND_DISK)
+            )
+            conflicts_df = (
+                dup_hashed.groupBy("event_id")
+                .agg(
+                    F.count(F.lit(1)).alias("occurrences"),
+                    F.array_sort(F.collect_set("_content_hash")).alias("distinct_hashes"),
+                    F.collect_list("source_file").alias("source_files"),
+                )
+                .where(F.size("distinct_hashes") > 1)
+                .persist(StorageLevel.MEMORY_AND_DISK)
+            )
+            conflicts_detected = conflicts_df.count()
+            dup_winners.count()
+            dup_hashed.unpersist()
+            dup_hashed = None
 
-        # Materialize deduped and conflicts, then release hashed immediately to bound local disk usage
+            unique_bronze = bronze_df.join(dup_ids, on="event_id", how="left_anti")
+            deduped = unique_bronze.unionByName(dup_winners)
+        else:
+            conflicts_df = spark.createDataFrame([], conflicts_schema)
+            conflicts_detected = 0
+            deduped = bronze_df
+
+        typed_specs = [table for table in contract["silver"] if "payload_columns" in table]
         source_counts = {row.event_type: row["count"] for row in deduped.groupBy("event_type").count().collect()}
         total_silver_events = sum(source_counts.values())
-        conflicts_detected = conflicts_df.count()
-        hashed.unpersist()
-        hashed = None
 
-        # Validate every typed payload before publishing any replacement snapshot.
-        for table in contract["silver"]:
-            if "payload_columns" not in table:
-                continue
-            event_type = table["event_type"]
-            schema = typed_event_schema(table, common_schema)
-            expected = source_counts.get(event_type, 0)
-            if expected:
-                source_rows = deduped.where(F.col("event_type") == event_type).select(*table["common_columns"], "payload")
-                rows = source_rows.rdd.mapPartitions(lambda records, spec=table: _extract_typed_partition(records, spec))
-                frame = spark.createDataFrame(rows, schema).persist(StorageLevel.DISK_ONLY)
-            else:
-                frame = spark.createDataFrame([], schema)
-            typed[event_type] = (table, frame)
-            if expected and frame.count() != expected:
-                raise ValueError(f"{table['name']} extraction count mismatch for {event_type}")
+        # Fail-fast JVM-native payload validation across all typed tables in ONE pass
+        # BEFORE publishing any replacement snapshot (zero DISK_ONLY caching).
+        _validate_all_typed_single_pass(deduped, typed_specs, source_counts)
 
         duplicate_count = total_bronze_records - total_silver_events
         events_table, conflicts_table = _ensure_silver_tables(spark, config, contract)
         typed_identifiers = {
-            event_type: _ensure_typed_table(spark, config, table, frame.schema)
-            for event_type, (table, frame) in typed.items()
+            table["event_type"]: _ensure_typed_table(
+                spark, config, table, typed_event_schema(table, common_schema)
+            )
+            for table in typed_specs
         }
+
         deduped.writeTo(events_table).overwrite(F.lit(True))
         conflicts_df.writeTo(conflicts_table).overwrite(F.lit(True))
         spark.catalog.refreshTable(events_table)
         spark.catalog.refreshTable(conflicts_table)
+
         written_events = spark.table(events_table)
         written_conflicts = spark.table(conflicts_table)
         written_counts = {row.event_type: row["count"] for row in written_events.groupBy("event_type").count().collect()}
@@ -318,12 +442,21 @@ def build_silver(config_path, *, spark=None):
 
         tables = {"events": events_table.replace("`", ""), "conflicts": conflicts_table.replace("`", "")}
         typed_evidence = {}
-        for event_type, (table, frame) in typed.items():
+        # Stream each typed table directly from committed silver.events one at a time.
+        for table in typed_specs:
+            event_type = table["event_type"]
             identifier = typed_identifiers[event_type]
-            frame.writeTo(identifier).overwrite(F.lit(True))
+            expected = written_counts.get(event_type, 0)
+            if expected:
+                source_rows = written_events.where(F.col("event_type") == event_type).select(
+                    *table["common_columns"], "payload"
+                )
+                typed_df = _typed_native_frame(source_rows, table)
+            else:
+                typed_df = spark.createDataFrame([], typed_event_schema(table, common_schema))
+            typed_df.writeTo(identifier).overwrite(F.lit(True))
             spark.catalog.refreshTable(identifier)
             count = spark.table(identifier).count()
-            expected = written_counts.get(event_type, 0)
             if count != expected:
                 raise ValueError(f"{table['name']} count mismatch for {event_type}: Silver={expected}, typed={count}")
             qualified_name = identifier.replace("`", "")
@@ -362,9 +495,7 @@ def build_silver(config_path, *, spark=None):
         print("SILVER_RESULT=" + json.dumps(result, ensure_ascii=False), flush=True)
         return result
     finally:
-        for _, frame in typed.values():
-            frame.unpersist()
-        for frame in (conflicts_df, deduped, hashed):
+        for frame in (conflicts_df, dup_winners, dup_hashed, dup_ids):
             if frame is not None:
                 frame.unpersist()
         if owns_session:

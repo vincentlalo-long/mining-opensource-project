@@ -74,6 +74,15 @@ JOB_SPECS = {
         "supports_hour": False,
         "recorder": None,
     },
+    "exp-023": {
+        "script": "jobs/run_exp_023.py",
+        "runtime_script": "run_exp_023.py",
+        "marker": "EXP_023_RESULT=",
+        "evidence_section": None,
+        "needs_manifest": False,
+        "supports_hour": False,
+        "recorder": None,
+    },
 }
 
 
