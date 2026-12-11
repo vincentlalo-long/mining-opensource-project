@@ -14,7 +14,7 @@
 
 Báo cáo trình bày thiết kế, triển khai và đánh giá thực nghiệm một nền tảng dữ liệu phân tán theo kiến trúc Lakehouse trên cụm Kubernetes (`k3d-gh`) nhằm thu thập, chuẩn hóa và phân tích sự tiến hóa của hệ sinh thái mã nguồn mở toàn cầu từ tập dữ liệu sự kiện công khai GH Archive (định dạng `.json.gz` theo giờ UTC).
 
-Hệ thống vận hành trọn vẹn luồng dữ liệu `raw → bronze → silver → gold → Trino` trên phạm vi 22 ngày liên tiếp (`2024-01-01-0` đến `2024-01-22-23`, gồm 528 giờ, dung lượng nén 44.59 GB tương đương 41.52 GiB / `44,586,262,139` bytes). Quá trình xử lý ghi nhận `102,592,512` bản ghi ở `bronze.events` và `102,592,407` sự kiện duy nhất ở `silver.events` sau khi loại bỏ 105 bản ghi trùng lặp (0 xung đột nội dung). Toàn bộ 11 bảng Silver định kiểu và 8 bảng Gold đều cho số lượng bản ghi khớp tuyệt đối khi đối chiếu giữa Spark và Trino.
+Hệ thống vận hành trọn vẹn luồng dữ liệu `raw → bronze → silver → gold → Trino` trên phạm vi 22 ngày liên tiếp (`2024-01-01-0` đến `2024-01-22-23`, gồm 528 giờ; tổng dung lượng 528 tệp `.json.gz` đo từ `manifest.csv` cục bộ tại thời điểm nạp là 44.59 GB tương đương 41.52 GiB / `44,586,262,139` bytes). Quá trình xử lý ghi nhận `102,592,512` bản ghi ở `bronze.events` và `102,592,407` sự kiện duy nhất ở `silver.events` sau khi loại bỏ 105 bản ghi trùng lặp (0 xung đột nội dung). Toàn bộ 11 bảng Silver định kiểu và 8 bảng Gold đều cho số lượng bản ghi khớp tuyệt đối khi đối chiếu giữa Spark và Trino.
 
 Các kết quả thực nghiệm chính gồm:
 1. So sánh định dạng lưu trữ (`EXP-001`): Iceberg/Parquet giảm dung lượng 11.01× so với JSON giải nén (`12.88 GB → 1.17 GB`) và 1.55× so với `.json.gz` (`1.81 GB → 1.17 GB`); giảm thời gian quét chiếu cột 1.94× (`4.22s → 2.17s`), độ trễ truy vấn phân tích lạnh (cold run) 4.34× (`4.77s → 1.10s`) và truy vấn ấm (warm run) 1.59× (`4.35s → 2.74s`).
@@ -196,13 +196,13 @@ Toàn bộ 8 bảng Gold được cài đặt bằng Spark SQL thuần (không d
   - Phạm vi diễn giải: Do được tính trên cửa sổ 22 ngày đã nạp thay vì toàn bộ lịch sử GitHub, ngày đầu tiên của snapshot (`2024-01-01`) luôn có `new_contributor_share = 1.0`. Khi kết hợp cùng `contributor_hhi` và `repository_growth_daily`, chỉ số này giúp phân biệt các kho lưu trữ tăng trưởng nhờ mở rộng cộng đồng đóng góp mới.
 - Các đặc trưng định lượng rút ra từ tập dữ liệu 22 ngày (`102,592,407` sự kiện):
   1. Cơ cấu loại sự kiện: Hoạt động tích hợp mã nguồn chiếm ưu thế tuyệt đối với `PushEvent` đạt 66.13% (67.84M), kế tiếp là `CreateEvent` 10.50% (10.78M) và `PullRequestEvent` 5.92% (6.07M). Nhóm sự kiện tương tác cộng đồng và phát hành như `WatchEvent` (4.12%), `IssueCommentEvent` (3.87%), `IssuesEvent` (1.60%) và `ReleaseEvent` (0.47%) có tỷ trọng thấp hơn nhưng phản ánh trực tiếp mức độ tham gia của cộng đồng.
-  2. Chu kỳ hoạt động theo tuần (Weekly Seasonality): Lưu lượng sự kiện toàn cầu biến thiên rõ rệt giữa ngày làm việc và cuối tuần, đạt đỉnh vào Thứ Hai `2024-01-15` (`5,528,300` sự kiện) và `2024-01-22` (`5,380,034`), và giảm xuống mức thấp nhất vào Thứ Bảy `2024-01-06` (`3,347,517` sự kiện, tỷ lệ đỉnh/đáy 1.65×), tiếp theo là `2024-01-13` (`3,899,432`) và `2024-01-07` (`3,968,595`).
+  2. Chu kỳ hoạt động theo tuần (Weekly Seasonality): Lưu lượng sự kiện toàn cầu biến thiên rõ rệt giữa ngày làm việc và cuối tuần/ngày lễ, đạt đỉnh vào Thứ Hai `2024-01-15` (`5,528,300` sự kiện) và `2024-01-22` (`5,380,034`), và giảm xuống mức thấp nhất vào Thứ Bảy `2024-01-06` (`3,347,517` sự kiện, tỷ lệ đỉnh/đáy 1.65×), kế tiếp là ngày lễ `2024-01-01` (`3,879,837`) và hai ngày cuối tuần `2024-01-13` (`3,899,432`), `2024-01-07` (`3,968,595`).
   3. Mật độ kho lưu trữ và liên kết Issue-PR: Trong 22 ngày phát sinh `17,295,224` cặp `(ngày, repo_id)` hoạt động (trung bình ≈ 786,147 kho lưu trữ hoạt động mỗi ngày), trong đó `572,346` cặp (≈ 3.31%) ghi nhận liên kết tường minh `#issue_number` từ PR hoặc bình luận PR. Tỷ lệ này phản ánh phần lớn kho lưu trữ công khai hoạt động theo luồng đẩy commit trực tiếp hoặc tương tác nhẹ thay vì quy trình quản trị Issue-PR chặt chẽ.
 
 ### 5.3. Tầng phục vụ Trino + Superset và trực quan hóa Dashboard
 Tầng phục vụ sử dụng cơ chế cấp phát khai báo và bất biến qua REST API của Superset: toàn bộ 8 bảng Gold và 8 truy vấn phân tích chuẩn được kiểm chứng trực tiếp qua giao diện HTTP `/v1/statement` của Trino trước khi đồng bộ nguồn dữ liệu, 8 dataset, 8 biểu đồ và 2 bộ lọc gốc (`Event Date (UTC)`, `Repository ID`) lên Dashboard `gh-ecosystem-mandatory-analytics`.
 
-Hai hình dưới đây trình bày giao diện Dashboard thực tế được tách làm hai phần để bảo đảm độ rõ nét cho từng biểu đồ, hiển thị toàn bộ phạm vi dữ liệu 22 ngày (`2024-01-01` đến `2024-01-22`, `102,592,407` sự kiện). Biểu đồ hoạt động theo ngày thể hiện rõ chu kỳ giữa ngày làm việc (≈ 850K-900K kho lưu trữ/ngày) và cuối tuần (≈ 650K kho lưu trữ/ngày); biểu đồ phân bố theo giờ UTC đạt đỉnh tại khung 12:00 UTC (≈ 5.5M sự kiện); bảng tăng trưởng ghi nhận đồng thời các kho lưu trữ tăng trưởng đột biến theo ngày (ví dụ tăng 17.16× từ 4.26K lên 77.3K sự kiện) bên cạnh các ngày đầu cửa sổ có `Relative growth = N/A`.
+Hai hình dưới đây trình bày giao diện Dashboard thực tế được tách làm hai phần để bảo đảm độ rõ nét cho từng biểu đồ, hiển thị toàn bộ phạm vi dữ liệu 22 ngày (`2024-01-01` đến `2024-01-22`, `102,592,407` sự kiện). Biểu đồ hoạt động theo ngày thể hiện rõ chu kỳ giữa ngày làm việc (≈ 850K-900K kho lưu trữ/ngày) và cuối tuần (≈ 650K kho lưu trữ/ngày); biểu đồ phân bố theo giờ UTC đạt đỉnh tại khung 12:00 UTC (≈ 5.5M sự kiện); bảng tăng trưởng ghi nhận đồng thời các kho lưu trữ tăng trưởng đột biến theo ngày (ví dụ `relative_growth = 17.16`, tức tăng gấp 18.16× từ 4.26K lên 77.3K sự kiện) bên cạnh các ngày đầu cửa sổ có `Relative growth = N/A`.
 
 ![Giao diện Dashboard Superset (Phần 1): Bộ lọc gốc và 4 biểu đồ khối lượng sự kiện, kho lưu trữ hoạt động theo 22 ngày, phân bố 24 giờ UTC và mẫu Push/Issue/PR/Fork (toàn tập 102.59M sự kiện)](../results/issue_19_dashboard_part1.png)
 
@@ -358,8 +358,6 @@ Quy trình kiểm thử: Trên cụm `k3d-gh` (nguồn `gh_ecosystem.silver.even
 
 ---
 
----
-
 ## 8. Phân công thực hiện, Liên kết kho mã nguồn và Phạm vi sử dụng AI
 
 ### 8.1. Liên kết kho mã nguồn
@@ -396,7 +394,8 @@ make test
 make up CONFIG=config/local.yml
 
 # 3. Thực thi pipeline 1 giờ smoke trên cụm và cấp phát Dashboard Superset
-#    (make serve đọc config/local.yml và tương tác trực tiếp với pod deploy/superset qua kubectl)
+#    (make serve đọc config/local.yml và tương tác trực tiếp với pod deploy/superset qua kubectl;
+#     nếu truy vấn Dashboard trên toàn tập 22 ngày không lọc ngày, nâng Trino lên -Xmx5G / limit 6Gi)
 make all FROM=2024-01-01-0 TO=2024-01-01-0 CONFIG=config/contract-cluster.example.yml
 make serve CONFIG=config/local.yml SMOKE_HOUR=2024-01-01-0
 
@@ -421,17 +420,17 @@ make exp EXP=EXP-023 CONFIG=config/exp-023-cluster.example.yml
 | Distributed analytics | 15% | Mục 5 | `src/gh_ecosystem/gold/activity.py`, `src/gh_ecosystem/gold/metrics.py`, `src/gh_ecosystem/gold/community.py`, `k8s/superset/queries.sql`, `results/issue_16_gold_cluster.json` (`cb886e31`), `results/issue_17_gold_cluster.json`, `D-020`, `D-022` |
 | Storage-format experiments | 15% | Mục 6.1 | `src/gh_ecosystem/bench_storage_scan.py`, `EXP-001` (`8601a72c`) trong `results/experiments.csv` |
 | Scalability and fault tolerance | 15% | Mục 6.3, 6.4 | `src/gh_ecosystem/scale_experiment.py`, `src/gh_ecosystem/fault.py`, `EXP-023` (`3d60e4a1`, `bfefdb10`), `EXP-024` (`94fe1d01`), `results/issue_23_scale_cluster.json`, `results/issue_24_fault.json`, `D-025`, `D-026` |
-| Dashboard | 5% | Mục 5.3 | `src/gh_ecosystem/serving.py`, `src/gh_ecosystem/serving_spec.py`, `k8s/superset/bootstrap.py`, `results/issue_19_serving.json` (`df42cbbc`), `results/issue_19_dashboard_part1.png`, `results/issue_19_dashboard_part2.png`, `D-023` |
+| Dashboard | 5% | Mục 5.3 | `src/gh_ecosystem/serving.py`, `src/gh_ecosystem/serving_spec.py`, `k8s/superset/bootstrap.py`, `results/issue_19_serving.json` (`df42cbbc`, kiểm chứng smoke 1 giờ), `results/issue_19_dashboard_part1.png`, `results/issue_19_dashboard_part2.png` (ảnh chụp toàn tập 22 ngày), `D-023` |
 | Report, reproducibility and presentation | 5% | Toàn báo cáo, Phụ lục | `docs/report.md`, `docs/report.pdf`, `docs/decisions.md`, `Makefile`, `make check`, `make test`, `results/experiments.csv` |
 | **Tổng cộng** | **100%** | - | Toàn bộ các tiêu chí đánh giá của đề tài |
 
-### Phụ lục C. Tổ chức kho mã nguồn và danh mục bảng dữ liệu
+### Phụ lục C. Tổ chức kho mã nguồn
 
 | Thư mục / Tệp | Vai trò trong hệ thống |
 |---|---|
 | `config/` | Các tệp cấu hình môi trường cục bộ và cụm Kubernetes (`dev.yml`, `contract-cluster.example.yml`, `exp-023-cluster.example.yml`). |
 | `src/gh_ecosystem/` | Thư viện lõi gồm thu thập dữ liệu (`ingest.py`), hợp đồng lược đồ (`event_contract_v1.json`), tầng Bronze (`bronze.py`), Silver (`silver/`), Gold (`gold/`), phục vụ truy vấn (`serving.py`) và các mô-đun thí nghiệm (`bench_storage_scan.py`, `partition_experiment.py`, `scale_experiment.py`, `fault.py`). |
-| `jobs/` | Các điểm vào mỏng dùng cho `spark-submit` (`build_bronze.py`, `build_silver.py`, `build_gold.py`, `run_exp_022.py`, `run_exp_023.py`). |
+| `jobs/` | Các điểm vào mỏng dùng cho `spark-submit` (`build_bronze.py`, `build_silver.py`, `build_gold.py`, `run_exp_001.py`, `run_exp_022.py`, `run_exp_023.py`). |
 | `k8s/` | Manifest triển khai Kubernetes cho MinIO, PostgreSQL, Spark, Trino và Superset kèm bộ truy vấn SQL chuẩn. |
 | `tests/` | Bộ kiểm thử đơn vị chạy offline cho toàn bộ hợp đồng dữ liệu, biến đổi Silver/Gold, serving và khung thí nghiệm. |
 | `results/` | Dữ liệu thực đo tích lũy (`experiments.csv`), các tệp kết quả JSON và ảnh trực quan hóa Dashboard. |
