@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from gh_ecosystem import spark_submit
 from gh_ecosystem.deployment import resolve_target
+from gh_ecosystem.profiling import ACTIVE_PROFILE, STAGE_HOURS, PipelineProfile, measured
 from gh_ecosystem.raw_store import load_staged_rows, stage_s3
 from gh_ecosystem.ingest import (
     EXPERIMENT_COLUMNS, INGEST_ERRORS, MANIFEST_COLUMNS, _manifest_writer, acquire_sample, load_config,
@@ -42,12 +43,19 @@ def ingest_range(config, hours):
         raise ValueError(f"Raw cache already exceeds capacity.raw_budget_bytes; free space in {raw_dir}")
     rows = []
     for hour in hours:
+        token = STAGE_HOURS.set([hour])
         try:
             available = remaining + cached_sizes.get(f"{hour}.json.gz", 0)
-            _, row, _, cached = acquire_sample(config, hour, max_bytes=available)
+            _, row, _, cached = measured(
+                "raw.acquire_hash", lambda: acquire_sample(config, hour, max_bytes=available),
+            )
         except INGEST_ERRORS as error:
             raise RuntimeError(f"Ingest failed for {hour}: {error}") from error
+        finally:
+            STAGE_HOURS.reset(token)
         print(f"Ingest {hour}: {'reused verified archive' if cached else 'downloaded'}", flush=True)
+        if ACTIVE_PROFILE.get() is not None:
+            ACTIVE_PROFILE.get().cache(cached)
         remaining = available - int(row["compressed_bytes"])
         rows.append(row)
     return rows
@@ -141,11 +149,18 @@ def stage_raw(config, rows):
 def submit_job(config, config_path, job):
     if config["spark"]["master"].startswith("local"):
         env, names = spark_submit.local_environment(config)
-        result = spark_submit.docker_submit(config, config_path, None, env, names, job=job)
+        result = measured(job + ".local_execute", lambda: spark_submit.docker_submit(
+            config, config_path, None, env, names, job=job,
+        ))
     else:
-        result = spark_submit.cluster_submit(config, job=job)
-    summary = spark_submit.verify_trino(config, result, job=job)
-    print(f"Verified Spark/Iceberg/Trino ({job}): {summary}", flush=True)
+        result = measured(job + ".submit_wait", lambda: spark_submit.cluster_submit(config, job=job))
+
+    def verify():
+        summary = spark_submit.verify_trino(config, result, job=job)
+        print(f"Verified Spark/Iceberg/Trino ({job}): {summary}", flush=True)
+        return result
+
+    measured(job + ".verify", verify)
     return result
 
 
@@ -155,10 +170,13 @@ def build_range(config, config_path, rows):
     def run_stage(job, settings, batch):
         scope = f"{batch[0]['hour']} to {batch[-1]['hour']}"
         print(f"Starting {job} for {scope}", flush=True)
+        token = STAGE_HOURS.set([row["hour"] for row in batch])
         try:
             return submit_job(settings, config_path, job)
         except (OSError, ValueError, RuntimeError, KeyError) as error:
             raise RuntimeError(f"{job.title()} failed for {scope}: {error}") from error
+        finally:
+            STAGE_HOURS.reset(token)
 
     range_events = 0
     local = config["spark"]["master"].startswith("local")
@@ -211,8 +229,9 @@ def record_run(config, config_path, rows, results):
         ("curated.active_data_bytes", sum(sizes.values()), "bytes"),
         *((f"{table}.active_data_bytes", size, "bytes") for table, size in sizes.items()),
     ]
-    run_id = str(uuid.uuid4())
-    recorded_at = utc_now()
+    profile = ACTIVE_PROFILE.get()
+    run_id = profile.evidence["run_id"] if profile is not None else str(uuid.uuid4())
+    recorded_at = profile.evidence["recorded_at"] if profile is not None else utc_now()
     scope = f"{rows[0]['source_url']} .. {rows[-1]['source_url']}"
     path = Path(config["inspection"]["experiments_path"])
     existing = read_csv(path, EXPERIMENT_COLUMNS)
@@ -254,14 +273,17 @@ def main(argv=None):
             config["inspection"][key] = str(spark_submit.host_path(config["inspection"][key]))
         read_csv(config["inspection"]["experiments_path"], EXPERIMENT_COLUMNS)
         manifest = Path(config["inspection"]["manifest_path"])
-        with _manifest_writer(manifest.with_name(manifest.name + ".pipeline")):
+        with _manifest_writer(manifest.with_name(manifest.name + ".pipeline")), \
+                PipelineProfile(config, args.config, hours) as profile:
             if input_mode == "pre_staged":
-                rows = load_staged_rows(config, hours)
+                rows = measured("raw.verify_staged", lambda: load_staged_rows(config, hours))
+                profile.inputs(rows)
             else:
                 rows = ingest_range(config, hours)
-                stage_raw(config, rows)
+                profile.inputs(rows)
+                measured("raw.stage_verify", lambda: stage_raw(config, rows))
             results = build_range(config, args.config, rows)
-            record_run(config, args.config, rows, results)
+            measured("pipeline.record_verify", lambda: record_run(config, args.config, rows, results))
     except (OSError, ValueError, RuntimeError, KeyError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"make all: {error}\n")
 

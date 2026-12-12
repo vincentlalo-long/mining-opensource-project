@@ -27,7 +27,7 @@ define require
 	@[ -e $(1) ] || { printf 'not implemented yet: %s\n' '$(1)'; exit 1; }
 endef
 
-.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-deployment test-silver test-silver-spark test-gold test-gold-spark test-serving test-pipeline test-raw-store test-experiments test-partition test-partition-spark test-scale test-scale-spark test-fault bronze silver gold serve all exp fault doctor up down spark-profile
+.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-deployment test-silver test-silver-spark test-gold test-gold-spark test-serving test-pipeline test-pipeline-spark test-raw-store test-experiments test-partition test-partition-spark test-scale test-scale-spark test-fault bronze silver gold serve all exp fault doctor up down spark-profile
 
 help: ## list targets
 	@printf 'targets (CONFIG=%s):\n' '$(CONFIG)'
@@ -38,13 +38,13 @@ status: ## show S0-S5 artifact status (JSON=1 for JSON)
 
 check: ## markdown allowlist, no data files and results header
 	@git ls-files --cached --others --exclude-standard '*.md' \
-	| grep -vxE '(README|AGENTS)\.md|docs/(decisions|report)\.md' \
+	| grep -vxE '(README|AGENTS)\.md|docs/(decisions|report)\.md|docs/aws/(aws-deployment-and-experiment-report|aws-implementation-plan)\.md' \
 	&& { printf 'FAIL: markdown outside the allowlist (see AGENTS.md)\n'; exit 1; } \
 	|| printf 'OK: markdown allowlist\n'
 	@git ls-files --cached | grep -E '\.(json\.gz|parquet|avro|orc|zip)$$' \
 	&& { printf 'FAIL: data file staged/tracked - see .gitignore\n'; exit 1; } \
 	|| printf 'OK: no data files tracked\n'
-	@git ls-files --others | grep -vE '^data/' | grep -E '\.(json\.gz|parquet|avro|orc|zip)$$' \
+	@git ls-files --others | grep -vE '^(data|\.local)/' | grep -E '\.(json\.gz|parquet|avro|orc|zip)$$' \
 	&& { printf 'FAIL: data file outside data/ is untracked - see .gitignore\n'; exit 1; } \
 	|| printf 'OK: no untracked data files outside data/\n'
 	@$(PY) -m gh_ecosystem.status --check-results
@@ -115,6 +115,9 @@ test-serving: ## exercise Trino/Superset serving orchestration without cluster a
 
 test-pipeline: ## exercise the range pipeline without downloading data or starting Spark
 	$(PY) -m unittest discover -s tests -p 'test_pipeline.py' -v
+
+test-pipeline-spark: ## run real Spark/Iceberg cold-warm pipeline profile parity
+	PIPELINE_SPARK_TEST=1 $(PY) -m unittest discover -s tests -p 'test_pipeline_profile_spark.py' -v
 
 test-raw-store: ## verify immutable raw staging against a mocked object store
 	$(PY) -m unittest discover -s tests -p 'test_raw_store.py' -v

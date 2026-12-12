@@ -1,4 +1,5 @@
 import gzip
+import hashlib
 import io
 import json
 import subprocess
@@ -18,6 +19,135 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PipelineTests(unittest.TestCase):
+    def test_profile_main_cold_warm_and_failure_keep_input_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_config(ROOT / "config/contract-local.example.yml")
+            config["profiling"] = {"evidence_dir": str(Path(directory) / "profiles")}
+            config["storage"]["raw_dir"] = str(Path(directory) / "raw")
+            config["inspection"]["manifest_path"] = str(Path(directory) / "manifest.csv")
+            config["inspection"]["experiments_path"] = str(Path(directory) / "experiments.csv")
+            write_csv(Path(config["inspection"]["experiments_path"]), EXPERIMENT_COLUMNS, [])
+            row = {"hour": "2024-01-01-0", "sha256": "synthetic", "compressed_bytes": "3"}
+            for reused, fail in ((False, False), (True, False), (True, True)):
+                with patch("gh_ecosystem.pipeline.load_config", return_value=config), \
+                        patch("gh_ecosystem.pipeline.acquire_sample", return_value=(None, row, None, reused)), \
+                        patch("gh_ecosystem.pipeline.stage_raw"), \
+                        patch("gh_ecosystem.pipeline.build_range", side_effect=RuntimeError("fixture") if fail else None), \
+                        patch("gh_ecosystem.pipeline.record_run"), \
+                        patch("sys.stderr", io.StringIO()):
+                    args = ["--from", row["hour"], "--to", row["hour"], "--config", "fixture.yml"]
+                    if fail:
+                        with self.assertRaises(SystemExit):
+                            main(args)
+                    else:
+                        main(args)
+            records = [json.loads(path.read_text()) for path in Path(config["profiling"]["evidence_dir"]).glob("*.json")]
+            self.assertEqual(len(records), 3)
+            self.assertEqual(len({record["run_id"] for record in records}), 3)
+            self.assertEqual(len({record["input_digest"] for record in records}), 1)
+            self.assertEqual(sum(record["cache"]["reused"] for record in records), 2)
+            self.assertEqual(sum(record["status"] == "failed" for record in records), 1)
+
+    def test_profile_records_failed_and_verified_stages_without_changing_outputs(self):
+        from gh_ecosystem.profiling import PipelineProfile, measured
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_config(ROOT / "config/contract-local.example.yml")
+            config["profiling"] = {"evidence_dir": directory}
+            config["inspection"]["experiments_path"] = str(Path(directory) / "experiments.csv")
+            write_csv(Path(config["inspection"]["experiments_path"]), EXPERIMENT_COLUMNS, [])
+            rows = [{"hour": "2024-01-01-0", "sha256": "abc", "compressed_bytes": "3"}]
+            with PipelineProfile(config, "fixture.yml", ["2024-01-01-0"]) as profile:
+                profile.inputs(rows)
+                profile.cache(True)
+                with patch("gh_ecosystem.profiling.time.perf_counter", side_effect=[10.0, 12.0]):
+                    self.assertEqual(measured("bronze.submit_wait", lambda: {"table_count": 1}), {"table_count": 1})
+                with self.assertRaises(RuntimeError):
+                    measured("silver.verify", lambda: (_ for _ in ()).throw(RuntimeError("SECRET_VALUE")))
+            evidence = json.loads(profile.path.read_text())
+            self.assertEqual(evidence["status"], "failed")
+            self.assertEqual(evidence["stages"][0]["seconds"], 2.0)
+            self.assertEqual(evidence["stages"][1]["status"], "failed")
+            self.assertNotIn("SECRET_VALUE", profile.path.read_text())
+            self.assertEqual(evidence["cache"], {"reused": 1, "downloaded": 0})
+            ledger = read_csv(Path(config["inspection"]["experiments_path"]), EXPERIMENT_COLUMNS)
+            self.assertTrue(ledger)
+            self.assertEqual({row["run_id"] for row in ledger}, {evidence["run_id"]})
+            self.assertEqual(evidence["optimizations"]["multi_day_bronze"], "retain_daily_pending_aws_pilot")
+            self.assertIsNone(evidence["resources"]["executor_shuffle_bytes"])
+
+    def test_profile_separates_submission_wait_and_trino_verification(self):
+        from gh_ecosystem.profiling import PipelineProfile
+        from gh_ecosystem.pipeline import submit_job
+
+        def verify(config, result, job):
+            # The real verifier mutates nested result dicts after submission.
+            result["trino_row_count"] = 1
+            return "1 event"
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_config(ROOT / "config/contract-cluster.example.yml")
+            config["profiling"] = {"evidence_dir": directory}
+            config["inspection"]["experiments_path"] = str(Path(directory) / "experiments.csv")
+            write_csv(Path(config["inspection"]["experiments_path"]), EXPERIMENT_COLUMNS, [])
+            result = {"table_count": 1}
+            with PipelineProfile(config, "fixture.yml", ["2024-01-01-0"]) as profile, \
+                    patch("gh_ecosystem.spark_submit.cluster_submit", return_value=result), \
+                    patch("gh_ecosystem.spark_submit.verify_trino", side_effect=verify) as verify_mock:
+                self.assertIs(submit_job(config, Path("fixture.yml"), "bronze"), result)
+            verify_mock.assert_called_once()
+            evidence = json.loads(profile.path.read_text())
+            self.assertEqual([s["name"] for s in evidence["stages"]], ["bronze.submit_wait", "bronze.verify"])
+            self.assertEqual(evidence["status"], "success")
+            submit_wait, verify_stage = evidence["stages"]
+            self.assertEqual(submit_wait["output"]["table_count"], 1)
+            self.assertNotIn("trino_row_count", submit_wait["output"])
+            self.assertEqual(
+                submit_wait["output_digest"],
+                hashlib.sha256(json.dumps(submit_wait["output"], sort_keys=True).encode()).hexdigest(),
+            )
+            self.assertEqual(verify_stage["output"]["trino_row_count"], 1)
+
+    def test_record_run_reuses_active_profile_identity(self):
+        from gh_ecosystem.profiling import PipelineProfile
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_config(ROOT / "config/contract-local.example.yml")
+            config["profiling"] = {"evidence_dir": str(Path(directory) / "profiles")}
+            config["inspection"]["experiments_path"] = str(Path(directory) / "experiments.csv")
+            write_csv(Path(config["inspection"]["experiments_path"]), EXPERIMENT_COLUMNS, [])
+            rows = [{"hour": "2024-01-01-0", "sha256": "abc", "compressed_bytes": "3",
+                     "source_url": "https://gharchive.org/2024-01-01-0.json.gz"}]
+            results = {
+                "bronze": {"table": "gh_ecosystem.bronze.events", "total_events": 1, "trino_count": 1},
+                "silver": {"tables": {"events": "gh_ecosystem.silver.events"}, "trino_events_count": 1},
+                "gold": {"tables": {"volume": "gh_ecosystem.gold.event_volume_daily"},
+                         "trino_row_count": 1, "trino_event_count": 1},
+            }
+            with PipelineProfile(config, Path("fixture.yml"), ["2024-01-01-0"]) as profile, \
+                    patch("gh_ecosystem.pipeline.data_file_bytes", return_value=0):
+                record_run(config, Path("fixture.yml"), rows, results)
+            ledger = read_csv(Path(config["inspection"]["experiments_path"]), EXPERIMENT_COLUMNS)
+            issue_rows = [row for row in ledger if row["experiment_id"] == "ISSUE-18"]
+            self.assertTrue(issue_rows)
+            self.assertEqual({row["run_id"] for row in ledger}, {profile.evidence["run_id"]})
+
+    def test_disabled_profile_is_identity_and_writes_nothing(self):
+        from gh_ecosystem.profiling import PipelineProfile, measured
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_config(ROOT / "config/contract-local.example.yml")
+            config.pop("profiling", None)
+            config["inspection"]["experiments_path"] = str(Path(directory) / "experiments.csv")
+            write_csv(Path(config["inspection"]["experiments_path"]), EXPERIMENT_COLUMNS, [])
+            with PipelineProfile(config, "fixture.yml", ["2024-01-01-0"]) as profile:
+                self.assertFalse(profile.enabled)
+                self.assertEqual(measured("stage", lambda: {"a": 1}), {"a": 1})
+            self.assertEqual(list(Path(directory).iterdir()),
+                             [Path(config["inspection"]["experiments_path"])])
+            config["profiling"] = {"evidence_dir": ""}
+            with PipelineProfile(config, "fixture.yml", ["2024-01-01-0"]) as empty_profile:
+                self.assertFalse(empty_profile.enabled)
+            self.assertEqual(list(Path(directory).iterdir()),
+                             [Path(config["inspection"]["experiments_path"])])
+
     def test_aws_main_admits_only_scoped_credentials_with_enough_time(self):
         args = ["--from", "2024-01-01-0", "--to", "2024-01-01-0", "--config", "fixture.yml"]
         near_expiry = (datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat()
