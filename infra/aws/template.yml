@@ -276,7 +276,7 @@ Resources:
       SecurityGroupIds:
         - !Ref SecurityGroup
       BlockDeviceMappings:
-        - DeviceName: /dev/xvda
+        - DeviceName: /dev/sda1
           Ebs:
             VolumeType: gp3
             VolumeSize: 40
