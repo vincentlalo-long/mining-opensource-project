@@ -31,15 +31,22 @@ def import_image(image, cluster, run):
         local=json.loads(run(['docker','image','inspect',image]))
     if not local or expected not in [canonical(r) for r in local[0].get('RepoDigests',[])]:
         raise ValueError('Exact image repository digest is not locally available')
-    run(['k3d','image','import',image,'-c',cluster])
     nodes=json.loads(run(['k3d','node','list','-o','json']))
     eligible=[n for n in nodes if n.get('role') in ('server','agent') and
               (n['name'].startswith('k3d-'+cluster+'-') or n.get('cluster')==cluster)]
     if not eligible:raise ValueError('No Kubernetes nodes available for image verification')
-    for node in eligible:
-        result=json.loads(run(['docker','exec',node['name'],'k3s','crictl','inspecti',image]))
-        if expected not in [canonical(r) for r in result.get('status',{}).get('repoDigests',[])]:
-            raise ValueError('Imported image digest cannot be resolved on a node')
+    def node_has_image(node):
+        try:
+            result = json.loads(run(["docker", "exec", node["name"], "crictl", "inspecti", image]))
+        except RuntimeError:
+            return False
+        return expected in [canonical(ref) for ref in result.get("status", {}).get("repoDigests", [])]
+
+    missing = [node for node in eligible if not node_has_image(node)]
+    if missing:
+        run(["k3d", "image", "import", image, "-c", cluster])
+        if not all(node_has_image(node) for node in missing):
+            raise ValueError("Imported image digest cannot be resolved on a node")
 
 
 def trusted_checkout(root):
