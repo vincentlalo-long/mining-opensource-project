@@ -17,9 +17,21 @@ $account=$c.infra.account_id; $region=$c.infra.region; $instance=$c.infra.instan
 if ($region -ne 'ap-southeast-2' -or $account -notmatch '^\d{12}$' -or $instance -notmatch '^i-[0-9a-f]{17}$') { throw 'Invalid reviewed target' }
 $owner=$c.bootstrap.operator_role_arn
 $prefix="arn:aws:iam::${account}:role/gh-ecosystem-"
+function Get-GhAwsExecutable {
+  $application=Get-Command -Name aws -CommandType Application -ErrorAction SilentlyContinue
+  if ($application) { return $application.Source }
+  # make/Conda shells may inherit an old PATH after the per-user CLI install.
+  foreach ($directory in @($env:LOCALAPPDATA,$env:ProgramFiles)) {
+    if (-not $directory) { continue }
+    $relative=if ($directory -eq $env:LOCALAPPDATA) { 'Programs\Amazon\AWSCLIV2\aws.exe' } else { 'Amazon\AWSCLIV2\aws.exe' }
+    $candidate=Join-Path $directory $relative
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+  }
+  throw 'AWS CLI executable not found in PATH or standard Windows install locations; no AWS request made'
+}
 function Invoke-GhAws([string[]]$Arguments,[string]$AwsProfile=$OwnerProfile) {
   # Application-only resolution bypasses case-insensitive function/alias collisions.
-  $nativeAws=(Get-Command -Name aws -CommandType Application -ErrorAction Stop).Source
+  $nativeAws=Get-GhAwsExecutable
   $output=& $nativeAws @Arguments --profile $AwsProfile --region $region --output json --no-cli-pager
   if ($LASTEXITCODE -ne 0) { throw 'AWS request failed; stop and inspect owner-side status' }
   if ($output) { return ($output | ConvertFrom-Json) }

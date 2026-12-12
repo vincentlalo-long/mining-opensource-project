@@ -16,6 +16,18 @@ def config():
             'bootstrap':{'operator_role_arn':'arn:aws:iam::123456789012:role/owner'}}
 
 class SecurityTests(unittest.TestCase):
+    @unittest.skipUnless(os.name=='nt' and shutil.which('powershell.exe'), 'requires Windows PowerShell')
+    def test_cli_resolution_without_path_uses_standard_user_install_without_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);exe=root/'Programs/Amazon/AWSCLIV2/aws.exe'
+            exe.parent.mkdir(parents=True);exe.write_bytes(b'not executable: lookup fixture only')
+            script=Path(__file__).resolve().parents[1]/'src/gh_ecosystem/setup_deployment_identity.ps1'
+            q=lambda v:"'"+str(v).replace("'","''")+"'"
+            command="$ast=[System.Management.Automation.Language.Parser]::ParseFile("+q(script)+",[ref]$null,[ref]$null); $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-GhAwsExecutable'},$true); . ([scriptblock]::Create($fn.Extent.Text)); function Get-Command { return $null }; $env:LOCALAPPDATA="+q(root)+"; $env:ProgramFiles=''; $resolved=Get-GhAwsExecutable; if($resolved -ne "+q(exe)+"){throw 'Wrong executable'}; Write-Output 'LOOKUP_ONLY_PASS'"
+            result=subprocess.run([shutil.which('powershell.exe'),'-NoProfile','-EncodedCommand',base64.b64encode(command.encode('utf-16-le')).decode()],capture_output=True,text=True,timeout=15)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertIn('LOOKUP_ONLY_PASS',result.stdout)
+
     @unittest.skipUnless(os.name=='nt' and shutil.which('powershell.exe'), 'requires actual Windows PowerShell')
     def test_owner_setup_executes_native_cli_without_function_recursion(self):
         with tempfile.TemporaryDirectory() as directory:
