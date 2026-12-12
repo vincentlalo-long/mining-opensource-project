@@ -69,6 +69,7 @@ class HardeningTests(unittest.TestCase):
             return json.dumps({'status':{'repoDigests':[image]}})
         hard.import_image(image,'gh-aws',run)
         self.assertFalse(any(c[:2]==['docker','pull'] for c in calls))
+        self.assertFalse(any(c[:3]==['k3d','image','import'] for c in calls))
         self.assertTrue(any('k3d-gh-aws-agent-0' in c and 'crictl' in c for c in calls))
     def test_wrong_local_digest_is_rejected(self):
         with self.assertRaises(ValueError):
