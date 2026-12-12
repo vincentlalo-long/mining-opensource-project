@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from gh_ecosystem import spark_submit
 from gh_ecosystem.deployment import resolve_target
+from gh_ecosystem.raw_store import load_staged_rows, stage_s3
 from gh_ecosystem.ingest import (
     EXPERIMENT_COLUMNS, INGEST_ERRORS, MANIFEST_COLUMNS, _manifest_writer, acquire_sample, load_config,
     parse_hour, read_csv, utc_now, write_csv,
@@ -109,6 +110,12 @@ def matches_minio(result, row):
 
 
 def stage_raw(config, rows):
+    backend = config["storage"].get("backend", "minio")
+    if backend == "aws_s3":
+        stage_s3(config, rows)
+        return
+    if backend != "minio":
+        raise ValueError("storage.backend must be minio or aws_s3")
     raw = urlsplit(config["storage"]["spark_raw_dir"])
     if raw.scheme not in ("s3", "s3a"):
         if "://" in config["storage"]["spark_raw_dir"] or not config["spark"]["master"].startswith("local"):
@@ -231,19 +238,31 @@ def main(argv=None):
         config = load_config(args.config)
         target = resolve_target(config)
         target.require_active_context()
+        backend = config["storage"].get("backend", "minio")
+        input_mode = config["storage"].get("raw_input", "download")
+        if backend not in {"minio", "aws_s3"} or input_mode not in {"download", "pre_staged"}:
+            raise ValueError("Unknown raw storage backend or input mode")
+        if target.mode == "aws" and backend != "aws_s3":
+            raise ValueError("AWS deployment requires the aws_s3 raw backend")
         if target.mode == "aws":
-            raise ValueError("AWS pipeline requires immutable raw staging support")
-        config["storage"]["raw_dir"] = str(spark_submit.host_path(config["storage"]["raw_dir"]))
+            raise ValueError("AWS pipeline requires scoped Iceberg credentials before staging raw input")
+        if input_mode == "pre_staged" and backend != "aws_s3":
+            raise ValueError("Pre-staged input requires the aws_s3 raw backend")
+        if input_mode == "download":
+            config["storage"]["raw_dir"] = str(spark_submit.host_path(config["storage"]["raw_dir"]))
         for key in ("manifest_path", "experiments_path"):
             config["inspection"][key] = str(spark_submit.host_path(config["inspection"][key]))
         read_csv(config["inspection"]["experiments_path"], EXPERIMENT_COLUMNS)
         manifest = Path(config["inspection"]["manifest_path"])
         with _manifest_writer(manifest.with_name(manifest.name + ".pipeline")):
-            rows = ingest_range(config, hours)
-            stage_raw(config, rows)
+            if input_mode == "pre_staged":
+                rows = load_staged_rows(config, hours)
+            else:
+                rows = ingest_range(config, hours)
+                stage_raw(config, rows)
             results = build_range(config, args.config, rows)
             record_run(config, args.config, rows, results)
-    except (OSError, ValueError, RuntimeError, KeyError) as error:
+    except (OSError, ValueError, RuntimeError, KeyError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"make all: {error}\n")
 
 

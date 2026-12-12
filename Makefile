@@ -27,7 +27,7 @@ define require
 	@[ -e $(1) ] || { printf 'not implemented yet: %s\n' '$(1)'; exit 1; }
 endef
 
-.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-deployment test-silver test-silver-spark test-gold test-gold-spark test-serving test-pipeline test-experiments test-partition test-partition-spark test-scale test-scale-spark test-fault bronze silver gold serve all exp fault doctor up down
+.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-deployment test-silver test-silver-spark test-gold test-gold-spark test-serving test-pipeline test-raw-store test-experiments test-partition test-partition-spark test-scale test-scale-spark test-fault bronze silver gold serve all exp fault doctor up down
 
 help: ## list targets
 	@printf 'targets (CONFIG=%s):\n' '$(CONFIG)'
@@ -49,7 +49,7 @@ check: ## markdown allowlist, no data files and results header
 	|| printf 'OK: no untracked data files outside data/\n'
 	@$(PY) -m gh_ecosystem.status --check-results
 
-test: test-contracts test-capacity test-ingest test-status test-bronze test-spark-runtime test-deployment test-silver test-gold test-serving test-pipeline test-experiments test-partition test-scale test-fault ## run all network-free tests
+test: test-contracts test-capacity test-ingest test-status test-bronze test-spark-runtime test-deployment test-silver test-gold test-serving test-pipeline test-raw-store test-experiments test-partition test-scale test-fault ## run all network-free tests
 
 inspect: ## inspect one GH Archive hour and record its schema
 	$(call require,src/gh_ecosystem/inspect.py)
@@ -115,6 +115,9 @@ test-serving: ## exercise Trino/Superset serving orchestration without cluster a
 
 test-pipeline: ## exercise the range pipeline without downloading data or starting Spark
 	$(PY) -m unittest discover -s tests -p 'test_pipeline.py' -v
+
+test-raw-store: ## verify immutable raw staging against a mocked object store
+	$(PY) -m unittest discover -s tests -p 'test_raw_store.py' -v
 
 test-experiments: ## exercise experiment harness append, header compatibility and validation
 	$(PY) -m unittest discover -s tests -p 'test_experiments.py' -v

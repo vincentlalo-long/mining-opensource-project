@@ -1,4 +1,9 @@
 {
+  "storage": {
+    "backend": "aws_s3",
+    "raw_input": "download",
+    "s3_region": "ap-southeast-1"
+  },
   "deployment": {
     "mode": "aws",
     "cluster_name": "gh-aws",
