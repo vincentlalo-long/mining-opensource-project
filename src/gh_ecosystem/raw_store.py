@@ -28,6 +28,7 @@ class S3RawStore:
     region: str
     timeout_seconds: int
     expires_at: str | None = None
+    credential_mode: str = "explicit-session"
 
     @classmethod
     def from_config(cls, config):
@@ -46,11 +47,16 @@ class S3RawStore:
         timeout = config["inspection"]["timeout_seconds"]
         if type(timeout) is not int or timeout <= 0:
             raise ValueError("inspection.timeout_seconds must be positive")
-        return cls(uri.netloc, prefix, region, timeout, config.get('backfill',{}).get('ingest_expires_at'))
+        return cls(uri.netloc, prefix, region, timeout, config.get("backfill", {}).get("ingest_expires_at"),
+                   config.get("deployment", {}).get("credential_mode", "explicit-session"))
 
     def request(self, operation, hour, *args):
         from gh_ecosystem.aws_credentials import ingest_environment
-        env=ingest_environment({'inspection':{'timeout_seconds':self.timeout_seconds},'backfill':{'ingest_expires_at':self.expires_at}})
+        env = ingest_environment({
+            "inspection": {"timeout_seconds": self.timeout_seconds},
+            "backfill": {"ingest_expires_at": self.expires_at},
+            "deployment": {"credential_mode": self.credential_mode},
+        })
         parse_hour(hour)
         key = f"{hour}.json.gz"
         if self.prefix:

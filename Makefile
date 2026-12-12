@@ -184,7 +184,7 @@ doctor: ## check docker, k3d, kubectl, ports, disk, memory and config parity
 	$(PY) -m gh_ecosystem.platform --config $(CONFIG) doctor
 
 spark-profile: ## render a worker profile; explicit APPLY=1 enables an admitted AWS-only switch
-	$(PY) -m gh_ecosystem.platform --config $(CONFIG) spark-profile $(if $(PROFILE),--profile $(PROFILE),) $(if $(WORKERS),--workers $(WORKERS),) $(if $(filter 1,$(APPLY)),--apply,)
+	$(PY) -m gh_ecosystem.platform --config $(CONFIG) spark-profile $(if $(PROFILE),--profile $(PROFILE),) $(if $(WORKERS),--workers $(WORKERS),) $(if $(filter 1,$(APPLY)),--apply,) $(if $(filter 1,$(DRAIN)),--drain,)
 
 up: ## create k3d and run MinIO/Spark/Trino/Superset smoke checks
 	$(PY) -m gh_ecosystem.platform --config $(CONFIG) up --hour $(SMOKE_HOUR) $(if $(filter 1,$(INFRASTRUCTURE_PLAN)),--render,)
@@ -255,14 +255,18 @@ aws-secret-requirements: ## list required Secret keys and scope annotations; no 
 test-hardening:
 	$(PY) -m unittest discover -s tests -p 'test_aws_hardening.py' -v
 
-.PHONY: test-hardening backfill
+.PHONY: test-hardening backfill aws-cache
 backfill: ## bounded AWS hour batches; resumes verified checkpoint, stops on expired credentials
 	$(PY) -m gh_ecosystem.aws_hardening --config $(CONFIG) --from $(FROM) --to $(TO)
+
+aws-cache: ## copy verified raw cache and manifest to the pinned scratch volume
+	$(PY) -m gh_ecosystem.aws_hardening cache --source-config "$(SOURCE_CONFIG)" --config "$(CONFIG)"
 
 .PHONY: test-aws-security
 test-aws-security:
 	$(PY) -m unittest discover -s tests -p 'test_aws_credentials.py' -v
 	$(PY) -m unittest discover -s tests -p 'test_deployment_security.py' -v
+	$(PY) -m unittest discover -s tests -p 'test_aws_refresh.py' -v
 
 .PHONY: aws-security-plan aws-runner-install aws-owner-security
 aws-security-plan: ## render IAM and restricted SSM proposal offline; OUTPUT must be a new private directory
@@ -273,3 +277,13 @@ aws-runner-install: ## owner-only EC2 installation; root checkout/config require
 
 aws-owner-security: ## owner-only explicit phase and approval gate; never invokes through Codex automatically
 	powershell.exe -NoProfile -File src/gh_ecosystem/setup_deployment_identity.ps1 -Phase "$(PHASE)" -Runtime "$(CONFIG)" -Plan "$(PLAN)" $(if $(APPROVE),-Approve "$(APPROVE)",) $(if $(BASE_SECRETS),-BaseSecrets "$(BASE_SECRETS)",) $(if $(CERTIFICATE),-Certificate "$(CERTIFICATE)",) $(if $(CERT_SHA256),-CertificateSha256 "$(CERT_SHA256)",) $(if $(COMMAND_ID),-CommandId "$(COMMAND_ID)",)
+
+.PHONY: aws-refresh-policy aws-refresh aws-refresh-install
+aws-refresh-policy: ## render IAM changes for scoped AWS credential refresh
+	@$(PY) -m gh_ecosystem.aws_refresh --config "$(CONFIG)" policy
+
+aws-refresh: ## renew scoped sessions on the pinned EC2 host
+	@$(PY) -m gh_ecosystem.aws_refresh --config "$(CONFIG)" refresh
+
+aws-refresh-install: ## install and verify the owner-approved session refresh timer on EC2
+	@$(PY) -m gh_ecosystem.aws_refresh --config "$(CONFIG)" install

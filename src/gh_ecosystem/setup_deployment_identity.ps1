@@ -17,14 +17,54 @@ $account=$c.infra.account_id; $region=$c.infra.region; $instance=$c.infra.instan
 if ($region -ne 'ap-southeast-2' -or $account -notmatch '^\d{12}$' -or $instance -notmatch '^i-[0-9a-f]{17}$') { throw 'Invalid reviewed target' }
 $owner=$c.bootstrap.operator_role_arn
 $prefix="arn:aws:iam::${account}:role/gh-ecosystem-"
-function Aws([string[]]$Arguments,[string]$AwsProfile=$OwnerProfile) {
-  $output=& aws @Arguments --profile $AwsProfile --region $region --output json --no-cli-pager
-  if ($LASTEXITCODE -ne 0) { throw 'AWS request failed; stop and inspect owner-side status' }
-  if ($output) { return ($output | ConvertFrom-Json) }
+function Get-GhAwsExecutable {
+  $application=Get-Command -Name aws -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($application) { return $application.Source }
+  # make/Conda shells may inherit an old PATH after the per-user CLI install.
+  foreach ($directory in @($env:LOCALAPPDATA,$env:ProgramFiles)) {
+    if (-not $directory) { continue }
+    $relative=if ($directory -eq $env:LOCALAPPDATA) { 'Programs\Amazon\AWSCLIV2\aws.exe' } else { 'Amazon\AWSCLIV2\aws.exe' }
+    $candidate=Join-Path $directory $relative
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+  }
+  throw 'AWS CLI executable not found in PATH or standard Windows install locations; no AWS request made'
+}
+function Invoke-GhAws([string[]]$Arguments,[string]$AwsProfile=$OwnerProfile,[switch]$AllowMissing) {
+  # Application-only resolution bypasses case-insensitive function/alias collisions.
+  $nativeAws=Get-GhAwsExecutable
+  $previous=$ErrorActionPreference
+  try { $ErrorActionPreference='Continue'; $output=& $nativeAws @Arguments --profile $AwsProfile --region $region --output json --no-cli-pager 2>&1; $code=$LASTEXITCODE }
+  finally { $ErrorActionPreference=$previous }
+  $text=($output | ForEach-Object { $_.ToString() }) -join "`n"
+  if ($code -ne 0) {
+    if ($AllowMissing -and $text -match '\((NoSuchEntity|InvalidDocument)\)') { return $null }
+    throw 'AWS request failed; stop and inspect owner-side status'
+  }
+  if ($text) { return ($text | ConvertFrom-Json) }
 }
 function Gate([string]$Expected) { if ($Approve -ne $Expected) { throw "Explicit approval required: -Approve $Expected" } }
 function SaveJson($Value,[string]$Path) { $Value | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $Path -Encoding UTF8 }
 function ReadJson([string]$Name) { return (Get-Content -LiteralPath (Join-Path $Plan $Name) -Raw | ConvertFrom-Json) }
+function ConvertTo-GhCanonicalJson($Value,[switch]$UnorderedArrays) {
+  if ($null -eq $Value) { return 'null' }
+  if ($Value -is [System.Collections.IDictionary]) {
+    $pairs=@($Value.Keys | Sort-Object | ForEach-Object { ($_ | ConvertTo-Json -Compress)+':'+(ConvertTo-GhCanonicalJson $Value[$_] -UnorderedArrays:$UnorderedArrays) })
+    return '{'+($pairs -join ',')+'}'
+  }
+  if ($Value -is [pscustomobject]) {
+    $pairs=@($Value.PSObject.Properties | Sort-Object Name | ForEach-Object { ($_.Name | ConvertTo-Json -Compress)+':'+(ConvertTo-GhCanonicalJson $_.Value -UnorderedArrays:$UnorderedArrays) })
+    return '{'+($pairs -join ',')+'}'
+  }
+  if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
+    $items=@($Value | ForEach-Object { ConvertTo-GhCanonicalJson $_ -UnorderedArrays:$UnorderedArrays })
+    if ($UnorderedArrays) { $items=@($items | Sort-Object) }
+    return '['+($items -join ',')+']'
+  }
+  return ($Value | ConvertTo-Json -Compress)
+}
+function Test-GhSame($Left,$Right,[switch]$Policy) {
+  return (ConvertTo-GhCanonicalJson $Left -UnorderedArrays:$Policy) -ceq (ConvertTo-GhCanonicalJson $Right -UnorderedArrays:$Policy)
+}
 function AssertPrivate([string]$Path) {
   if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'Private base Secret file required' }
   $me=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -34,42 +74,59 @@ function AssertPrivate([string]$Path) {
   }
 }
 if ($Phase -in @('Setup','Publish')) {
-  $identity=Aws -Arguments @('sts','get-caller-identity')
+  $identity=Invoke-GhAws -Arguments @('sts','get-caller-identity')
   if ($identity.Account -ne $account -or $identity.Arn -notlike "arn:aws:sts::${account}:assumed-role/$($owner.Split('/')[-1])/*") { throw 'Owner identity mismatch' }
 }
 if ($Phase -in @('Run','Poll')) {
   if ($RestrictedProfile -eq $OwnerProfile) { throw 'Owner profile cannot be used for restricted execution' }
-  $identity=Aws -Arguments @('sts','get-caller-identity') -AwsProfile $RestrictedProfile
+  $identity=Invoke-GhAws -Arguments @('sts','get-caller-identity') -AwsProfile $RestrictedProfile
   if ($identity.Account -ne $account -or $identity.Arn -notlike "arn:aws:sts::${account}:assumed-role/gh-ecosystem-codex-deploy/*") { throw 'Restricted deployment identity mismatch' }
 }
 if ($Phase -eq 'Setup') {
   Gate 'CREATE_RESTRICTED_IDENTITY'
   $backup=Join-Path $Plan ('owner-backup-'+[guid]::NewGuid().ToString())
   New-Item -ItemType Directory -Path $backup | Out-Null
-  $found=Aws -Arguments @('ec2','describe-instances','--instance-ids',$instance)
+  $found=Invoke-GhAws -Arguments @('ec2','describe-instances','--instance-ids',$instance)
   if ($found.Reservations.Count -ne 1 -or $found.Reservations[0].Instances[0].State.Name -ne 'running') { throw 'Existing instance must be running' }
   $profileName=$found.Reservations[0].Instances[0].IamInstanceProfile.Arn.Split('/')[-1]
-  $profile=Aws -Arguments @('iam','get-instance-profile','--instance-profile-name',$profileName)
+  $profile=Invoke-GhAws -Arguments @('iam','get-instance-profile','--instance-profile-name',$profileName)
   if ($profile.InstanceProfile.Roles.Count -ne 1) { throw 'Unexpected instance profile' }
   $hostRole=$profile.InstanceProfile.Roles[0].RoleName
-  $attached=Aws -Arguments @('iam','list-attached-role-policies','--role-name',$hostRole)
+  $attached=Invoke-GhAws -Arguments @('iam','list-attached-role-policies','--role-name',$hostRole)
   if ('arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore' -notin $attached.AttachedPolicies.PolicyArn) { throw 'SSM managed policy missing; stop' }
-  SaveJson (Aws -Arguments @('iam','get-role-policy','--role-name',$hostRole,'--policy-name','bucket-access')) (Join-Path $backup 'instance-bucket-access.json')
+  SaveJson (Invoke-GhAws -Arguments @('iam','get-role-policy','--role-name',$hostRole,'--policy-name','bucket-access')) (Join-Path $backup 'instance-bucket-access.json')
   $names=@('ingest','main-writer','demo-writer','trino-base','main-reader','demo-reader')
+  $trustUpdates=@()
   foreach ($n in $names) {
-    $live=Aws -Arguments @('iam','get-role','--role-name',"gh-ecosystem-$n")
+    $live=Invoke-GhAws -Arguments @('iam','get-role','--role-name',"gh-ecosystem-$n")
     SaveJson $live (Join-Path $backup ($n+'-role.json'))
-    $s=@($live.Role.AssumeRolePolicyDocument.Statement)
+    $desired=ReadJson ($n+'-trust.json')
     $expected=if ($n -in @('main-reader','demo-reader')) { $prefix+'trino-base' } else { $owner }
-    if ($s.Count -ne 1 -or $s[0].Effect -ne 'Allow' -or @($s[0].Action).Count -ne 1 -or $s[0].Action -ne 'sts:AssumeRole' -or @($s[0].Principal.AWS).Count -ne 1 -or $s[0].Principal.AWS -ne $expected -or ($s[0].PSObject.Properties.Name -contains 'Condition')) { throw 'Unexpected live trust; merge/review manually, no automatic replacement' }
+    $initial=@{Version='2012-10-17';Statement=@(@{Effect='Allow';Principal=@{AWS=$expected};Action='sts:AssumeRole'})}
+    if (Test-GhSame $live.Role.AssumeRolePolicyDocument $desired -Policy) { continue }
+    if (-not (Test-GhSame $live.Role.AssumeRolePolicyDocument $initial -Policy)) { throw "Unexpected live trust for $n; preserve it and review manually" }
+    $trustUpdates+= $n
   }
-  # Role creation is intentionally fail-closed if the name already exists; no automatic overwrite.
-  Aws -Arguments @('iam','create-role','--role-name','gh-ecosystem-codex-deploy','--max-session-duration','3600','--assume-role-policy-document',('file://'+(Join-Path $Plan 'deployment-trust.json'))) | Out-Null
-  Aws -Arguments @('iam','put-role-policy','--role-name','gh-ecosystem-codex-deploy','--policy-name','restricted-deployment','--policy-document',('file://'+(Join-Path $Plan 'deployment-policy.json'))) | Out-Null
-  foreach ($n in $names) { Aws -Arguments @('iam','update-assume-role-policy','--role-name',"gh-ecosystem-$n",'--policy-document',('file://'+(Join-Path $Plan ($n+'-trust.json')))) | Out-Null }
-  Aws -Arguments @('iam','put-role-policy','--role-name',$hostRole,'--policy-name','encrypted-workload-delivery','--policy-document',('file://'+(Join-Path $Plan 'host-delivery-policy.json'))) | Out-Null
-  # No broad host S3 removal here. It remains an owner-approved post-smoke transition.
-  Aws -Arguments @('ssm','create-document','--name','gh-reviewed-bootstrap','--document-type','Command','--document-format','JSON','--content',('file://'+(Join-Path $Plan 'ssm-document.json'))) | Out-Null
+  # Read and validate every existing object before any mutation. Resume only exact reviewed state.
+  $deployment=Invoke-GhAws -Arguments @('iam','get-role','--role-name','gh-ecosystem-codex-deploy') -AllowMissing
+  if ($deployment) {
+    SaveJson $deployment (Join-Path $backup 'deployment-role.json')
+    if ($deployment.Role.MaxSessionDuration -ne 3600 -or ($deployment.Role.PSObject.Properties.Name -contains 'PermissionsBoundary') -or -not (Test-GhSame $deployment.Role.AssumeRolePolicyDocument (ReadJson 'deployment-trust.json') -Policy)) { throw 'Existing deployment role differs from reviewed plan; not overwritten' }
+    $managed=Invoke-GhAws -Arguments @('iam','list-attached-role-policies','--role-name','gh-ecosystem-codex-deploy')
+    $inline=Invoke-GhAws -Arguments @('iam','list-role-policies','--role-name','gh-ecosystem-codex-deploy')
+    if (@($managed.AttachedPolicies).Count -ne 0 -or @($inline.PolicyNames | Where-Object { $_ -ne 'restricted-deployment' }).Count -ne 0) { throw 'Unexpected policies on existing deployment role' }
+    $deploymentPolicy=Invoke-GhAws -Arguments @('iam','get-role-policy','--role-name','gh-ecosystem-codex-deploy','--policy-name','restricted-deployment') -AllowMissing
+    if ($deploymentPolicy -and -not (Test-GhSame $deploymentPolicy.PolicyDocument (ReadJson 'deployment-policy.json') -Policy)) { throw 'Existing deployment policy differs; not overwritten' }
+  } else { $deploymentPolicy=$null }
+  $deliveryPolicy=Invoke-GhAws -Arguments @('iam','get-role-policy','--role-name',$hostRole,'--policy-name','encrypted-workload-delivery') -AllowMissing
+  if ($deliveryPolicy -and -not (Test-GhSame $deliveryPolicy.PolicyDocument (ReadJson 'host-delivery-policy.json') -Policy)) { throw 'Existing delivery policy differs; not overwritten' }
+  $document=Invoke-GhAws -Arguments @('ssm','get-document','--name','gh-reviewed-bootstrap','--document-version','1','--document-format','JSON') -AllowMissing
+  if ($document -and -not (Test-GhSame ($document.Content | ConvertFrom-Json) (ReadJson 'ssm-document.json'))) { throw 'Existing SSM document differs; not overwritten' }
+  if (-not $deployment) { Invoke-GhAws -Arguments @('iam','create-role','--role-name','gh-ecosystem-codex-deploy','--max-session-duration','3600','--assume-role-policy-document',('file://'+(Join-Path $Plan 'deployment-trust.json'))) | Out-Null }
+  if (-not $deploymentPolicy) { Invoke-GhAws -Arguments @('iam','put-role-policy','--role-name','gh-ecosystem-codex-deploy','--policy-name','restricted-deployment','--policy-document',('file://'+(Join-Path $Plan 'deployment-policy.json'))) | Out-Null }
+  foreach ($n in $trustUpdates) { Invoke-GhAws -Arguments @('iam','update-assume-role-policy','--role-name',"gh-ecosystem-$n",'--policy-document',('file://'+(Join-Path $Plan ($n+'-trust.json')))) | Out-Null }
+  if (-not $deliveryPolicy) { Invoke-GhAws -Arguments @('iam','put-role-policy','--role-name',$hostRole,'--policy-name','encrypted-workload-delivery','--policy-document',('file://'+(Join-Path $Plan 'host-delivery-policy.json'))) | Out-Null }
+  if (-not $document) { Invoke-GhAws -Arguments @('ssm','create-document','--name','gh-reviewed-bootstrap','--document-type','Command','--document-format','JSON','--content',('file://'+(Join-Path $Plan 'ssm-document.json'))) | Out-Null }
   Write-Output "Setup complete. Backups: $backup; instance role: $hostRole. No deployment executed."
 }
 if ($Phase -eq 'Publish') {
@@ -79,7 +136,7 @@ if ($Phase -eq 'Publish') {
   if ($CertificateSha256 -notmatch '^[0-9a-fA-F]{64}$' -or (Get-FileHash -LiteralPath $Certificate -Algorithm SHA256).Hash -ne $CertificateSha256) { throw 'Recipient certificate fingerprint mismatch; compare the exact public certificate file with EC2 through owner SSM' }
   $secret=Get-Content -LiteralPath $BaseSecrets -Raw | ConvertFrom-Json
   foreach ($n in @('main-writer','demo-writer','trino-base','ingest')) {
-    $session=Aws -Arguments @('sts','assume-role','--role-arn',($prefix+$n),'--role-session-name',('workload-'+$n),'--duration-seconds','3600')
+    $session=Invoke-GhAws -Arguments @('sts','assume-role','--role-arn',($prefix+$n),'--role-session-name',('workload-'+$n),'--duration-seconds','3600')
     $cred=$session.Credentials
     if (-not $cred.SessionToken) { throw 'Temporary workload session missing' }
     if ($n -eq 'ingest') {
@@ -101,12 +158,19 @@ if ($Phase -eq 'Publish') {
     $psi.FileName=(Get-Command openssl).Source
     $psi.Arguments='cms -encrypt -binary -aes-256-cbc -outform DER -out "'+$cipher+'" "'+(Resolve-Path -LiteralPath $Certificate).Path+'"'
     $psi.UseShellExecute=$false;$psi.RedirectStandardInput=$true;$psi.RedirectStandardError=$true;$psi.RedirectStandardOutput=$true
-    $psi.StandardInputEncoding=New-Object System.Text.UTF8Encoding($false)
     $process=[Diagnostics.Process]::Start($psi)
-    $process.StandardInput.Write($plain);$process.StandardInput.Close()
+    # Windows PowerShell 5.1 lacks ProcessStartInfo.StandardInputEncoding.
+    # Send BOM-free UTF-8 bytes without using the default stdin text encoding.
+    $payloadBytes=[Text.Encoding]::UTF8.GetBytes($plain)
+    $inputStream=$process.StandardInput.BaseStream
+    try { $inputStream.Write($payloadBytes,0,$payloadBytes.Length) }
+    finally {
+      $inputStream.Dispose()
+      [Array]::Clear($payloadBytes,0,$payloadBytes.Length)
+    }
     $null=$process.StandardError.ReadToEnd();$process.WaitForExit()
     if ($process.ExitCode -ne 0) { throw 'Workload encryption failed; no plaintext diagnostics emitted' }
-    Aws -Arguments @('s3api','put-object','--bucket',$c.infra.bucket_name,'--key','deployment/credentials/workloads.cms','--body',$cipher) | Out-Null
+    Invoke-GhAws -Arguments @('s3api','put-object','--bucket',$c.infra.bucket_name,'--key','deployment/credentials/workloads.cms','--body',$cipher) | Out-Null
   } finally {
     if (Test-Path -LiteralPath $cipher) { Remove-Item -LiteralPath $cipher }
     $plain=$null;$secret=$null;$cred=$null;$session=$null;$ingest=$null
@@ -115,12 +179,12 @@ if ($Phase -eq 'Publish') {
 }
 if ($Phase -eq 'Run') {
   Gate 'BOOTSTRAP_AND_ONE_HOUR_SMOKE'
-  $r=Aws -Arguments @('ssm','send-command','--document-name','gh-reviewed-bootstrap','--document-version','1','--instance-ids',$instance,'--timeout-seconds','600') -AwsProfile $RestrictedProfile
+  $r=Invoke-GhAws -Arguments @('ssm','send-command','--document-name','gh-reviewed-bootstrap','--document-version','1','--instance-ids',$instance,'--timeout-seconds','600') -AwsProfile $RestrictedProfile
   Write-Output $r.Command.CommandId
 }
 if ($Phase -eq 'Poll') {
   if ($CommandId -notmatch '^[0-9a-fA-F-]{36}$') { throw 'Exact returned command ID required' }
-  $r=Aws -Arguments @('ssm','get-command-invocation','--command-id',$CommandId,'--instance-id',$instance) -AwsProfile $RestrictedProfile
+  $r=Invoke-GhAws -Arguments @('ssm','get-command-invocation','--command-id',$CommandId,'--instance-id',$instance) -AwsProfile $RestrictedProfile
   # Never print raw stdout/stderr. Only fixed result statuses from the pinned runner are returned.
   if ($r.DocumentName -ne 'gh-reviewed-bootstrap' -or $r.InstanceId -ne $instance) { throw 'Invocation identity mismatch' }
   Write-Output ('Command status: '+$r.Status)

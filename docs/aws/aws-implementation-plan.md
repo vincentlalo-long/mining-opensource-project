@@ -38,7 +38,7 @@ make aws-owner-security PHASE=Run CONFIG=.local/aws-runtime.yml PLAN=.local/secu
 make aws-owner-security PHASE=Poll CONFIG=.local/aws-runtime.yml PLAN=.local/security-ready COMMAND_ID=RETURNED_COMMAND_ID
 ```
 
-Setup/Publish use the owner's `gh-owner` profile only in the owner's separate process. Run/Poll require `gh-codex` containing only owner-issued restricted temporary credentials and verify its account/role. Setup aborts on unexpected live trust conditions/principals or existing deployment role; review the saved backups rather than blindly rerunning partial setup. Do not use source_profile=gh-owner or owner credential_process in the agent account. Owner issues the deployment session separately with `sts assume-role --role-arn arn:aws:iam::ACCOUNT:role/gh-ecosystem-codex-deploy --role-session-name codex-deployment --duration-seconds 3600 --profile gh-owner --region ap-southeast-2`; handle the response only in an ACL-protected handoff, never chat or logs.
+Setup/Publish use the owner's `gh-owner` profile only in the owner's separate process. Run/Poll require `gh-codex` containing only owner-issued restricted temporary credentials and verify its account/role. Setup resumes existing roles, policies and document version 1 only when they match the reviewed plan. It validates all existing objects before mutations, preserves backups, skips completed steps and creates only missing pieces. Unexpected trust, extra policies, permission boundaries or changed content cause a stop without overwrite. Do not use source_profile=gh-owner or owner credential_process in the agent account. Owner issues the deployment session separately with `sts assume-role --role-arn arn:aws:iam::ACCOUNT:role/gh-ecosystem-codex-deploy --role-session-name codex-deployment --duration-seconds 3600 --profile gh-owner --region ap-southeast-2`; handle the response only in an ACL-protected handoff, never chat or logs.
 
 All role-chain requests use at most 3600 seconds. Publish obtains fresh main/demo writer, Trino-base and ingest sessions without printing them; each returned Expiration is propagated. The fixed command runs bootstrap, `make all` for `2024-01-01-0` only, then `make serve` for that hour. It returns only phase/status. Stop on expiry/failure, reconcile pending driver Jobs, Publish a fresh bundle and rerun the fixed command; input replay remains idempotent. Never start a full-month run through this document. AWS-015 is the later pilot.
 
@@ -249,3 +249,16 @@ make aws-cleanup CONFIG=config/aws.yml
 # Destructive cleanup is a separate owner-approved operation.
 make aws-cleanup CONFIG=config/aws.yml APPLY=1 STACK=<stack>
 ```
+
+
+## Updating the deployed revision and running isolated acceptance
+
+Back up the current private runtime and any changed experiment evidence on the state volume. Verify the backup checksums. Fetch the reviewed `aws-deployment` commit in the trusted EC2 checkout and verify the checkout matches the merged SHA. Keep the previous revision, image digests, and runtime as a rollback set. Build and pin a replacement image when its build context changes. The Spark driver packages repository Python and job scripts with each submission, so repository code changes alone can use the previously pinned runtime image.
+
+The rotating runtime sets `deployment.credential_mode` to `rotating-profile` and pins the host role ARN and kubeconfig. Review the output of `make aws-refresh-policy CONFIG=<runtime>`, then add the scoped host policy and merge the trust principal into the existing workload roles. On the existing cluster, run `make aws-refresh-install CONFIG=<runtime>`, then `make aws-bootstrap CONFIG=<runtime> APPLY=1`. The runtime keeps the JDBC and Superset passwords already configured. Compare the renewal timer status and the restricted Secret expiry annotations. Check that the deployed Spark and Trino workloads keep S3 access through an actual session rotation.
+
+To copy the existing raw files, set the new runtime's raw and manifest paths beneath its scratch mount and run `make aws-cache SOURCE_CONFIG=<previous-runtime> CONFIG=<runtime>` before activating those paths. Check the new manifest and cache checksums. The prior cache is retained for rollback.
+
+Run smoke with `make demo-run FROM=2024-01-01-0 TO=2024-01-01-0 CONFIG=<demo-runtime>` on the existing demo namespace and catalog. Use the main worker drain and demo profile switch through `make spark-profile` with explicit `APPLY=1`. Keep demo's result paths separate from main and leave the main Superset dashboard on the main catalog. Record worker comparisons using `make exp EXP=EXP-025 CONFIG=<demo-worker-runtime>`, with the same `worker_experiment.snapshot_id` and `archive_hour` for both profiles. Restore the main worker pool after demo acceptance.
+
+For rollback, drain the active worker pool, restore the saved runtime and image pins, and synchronize the trusted checkout to the previous reviewed SHA. Reapply bootstrap and verify the previous worker profile and Trino read path. Use a valid scoped session if reverting to the explicit-session mode.

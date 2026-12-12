@@ -164,20 +164,20 @@ def submit_job(config, config_path, job):
     return result
 
 
-def build_range(config, config_path, rows):
+def run_stage(config, config_path, job, rows):
+    scope = f"{rows[0]['hour']} to {rows[-1]['hour']}"
+    print(f"Starting {job} for {scope}", flush=True)
+    token = STAGE_HOURS.set([row["hour"] for row in rows])
+    try:
+        return submit_job(config, config_path, job)
+    except (OSError, ValueError, RuntimeError, KeyError) as error:
+        raise RuntimeError(f"{job.title()} failed for {scope}: {error}") from error
+    finally:
+        STAGE_HOURS.reset(token)
+
+
+def build_bronze_range(config, config_path, rows):
     manifest = Path(config["inspection"]["manifest_path"])
-
-    def run_stage(job, settings, batch):
-        scope = f"{batch[0]['hour']} to {batch[-1]['hour']}"
-        print(f"Starting {job} for {scope}", flush=True)
-        token = STAGE_HOURS.set([row["hour"] for row in batch])
-        try:
-            return submit_job(settings, config_path, job)
-        except (OSError, ValueError, RuntimeError, KeyError) as error:
-            raise RuntimeError(f"{job.title()} failed for {scope}: {error}") from error
-        finally:
-            STAGE_HOURS.reset(token)
-
     range_events = 0
     local = config["spark"]["master"].startswith("local")
     temporary_parent = spark_submit.ROOT / "data/runtime" if local else manifest.parent
@@ -198,11 +198,15 @@ def build_range(config, config_path, rows):
             write_csv(scoped_manifest, MANIFEST_COLUMNS, batch)
             if local:
                 scoped_manifest.chmod(0o644)
-            bronze = run_stage("bronze", scoped_config, batch)
+            bronze = run_stage(scoped_config, config_path, "bronze", batch)
             range_events += bronze["total_events"]
-    results = {"bronze": {**bronze, "total_events": range_events}}
+    return {**bronze, "total_events": range_events}
+
+
+def build_range(config, config_path, rows):
+    results = {"bronze": build_bronze_range(config, config_path, rows)}
     for job in ("silver", "gold"):
-        results[job] = run_stage(job, config, rows)
+        results[job] = run_stage(config, config_path, job, rows)
     return results
 
 
@@ -213,7 +217,12 @@ def data_file_bytes(config, table):
     return int(spark_submit.trino_query(config, query)[0][0])
 
 
-def record_run(config, config_path, rows, results):
+def record_run(config, config_path, rows, results, *, run_id=None):
+    path = Path(config["inspection"]["experiments_path"])
+    existing = read_csv(path, EXPERIMENT_COLUMNS)
+    if run_id is not None and any(row["run_id"] == run_id for row in existing):
+        # Backfill can resume after the ledger was written but before its checkpoint was updated.
+        return
     bronze, silver, gold = (results[job] for job in ("bronze", "silver", "gold"))
     gold_tables = list(gold["tables"].values()) if "tables" in gold else [gold["table"]]
     tables = list(dict.fromkeys([bronze["table"], *silver["tables"].values(), *gold_tables]))
@@ -230,11 +239,10 @@ def record_run(config, config_path, rows, results):
         *((f"{table}.active_data_bytes", size, "bytes") for table, size in sizes.items()),
     ]
     profile = ACTIVE_PROFILE.get()
-    run_id = profile.evidence["run_id"] if profile is not None else str(uuid.uuid4())
+    if run_id is None:
+        run_id = profile.evidence["run_id"] if profile is not None else str(uuid.uuid4())
     recorded_at = profile.evidence["recorded_at"] if profile is not None else utc_now()
     scope = f"{rows[0]['source_url']} .. {rows[-1]['source_url']}"
-    path = Path(config["inspection"]["experiments_path"])
-    existing = read_csv(path, EXPERIMENT_COLUMNS)
     additions = [{"experiment_id": "ISSUE-18", "run_id": run_id, "recorded_at": recorded_at,
                   "config": config_path.as_posix(), "source_file": scope,
                   "metric": metric, "value": value, "unit": unit}
@@ -243,7 +251,21 @@ def record_run(config, config_path, rows, results):
     print(f"Recorded ISSUE-18 run {run_id} in {path}", flush=True)
 
 
-def main(argv=None):
+def prepare_raw(config, hours):
+    profile = ACTIVE_PROFILE.get()
+    if config["storage"].get("raw_input", "download") == "pre_staged":
+        rows = measured("raw.verify_staged", lambda: load_staged_rows(config, hours))
+        if profile is not None:
+            profile.inputs(rows)
+    else:
+        rows = ingest_range(config, hours)
+        if profile is not None:
+            profile.inputs(rows)
+        measured("raw.stage_verify", lambda: stage_raw(config, rows))
+    return rows
+
+
+def main(argv=None, *, backfill=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--from", dest="start", required=True)
     parser.add_argument("--to", dest="end", required=True)
@@ -279,18 +301,16 @@ def main(argv=None):
         read_csv(config["inspection"]["experiments_path"], EXPERIMENT_COLUMNS)
         manifest = Path(config["inspection"]["manifest_path"])
         with _manifest_writer(manifest.with_name(manifest.name + ".pipeline")), \
-                PipelineProfile(config, args.config, hours) as profile:
-            if input_mode == "pre_staged":
-                rows = measured("raw.verify_staged", lambda: load_staged_rows(config, hours))
-                profile.inputs(rows)
+                PipelineProfile(config, args.config, hours):
+            if backfill is not None:
+                backfill(config, args.config, hours)
             else:
-                rows = ingest_range(config, hours)
-                profile.inputs(rows)
-                measured("raw.stage_verify", lambda: stage_raw(config, rows))
-            results = build_range(config, args.config, rows)
-            measured("pipeline.record_verify", lambda: record_run(config, args.config, rows, results))
+                rows = prepare_raw(config, hours)
+                results = build_range(config, args.config, rows)
+                measured("pipeline.record_verify", lambda: record_run(config, args.config, rows, results))
     except (OSError, ValueError, RuntimeError, KeyError, subprocess.TimeoutExpired) as error:
-        parser.exit(1, f"make all: {error}\n")
+        target_name = "backfill" if backfill is not None else "all"
+        parser.exit(1, f"make {target_name}: {error}\n")
 
 
 if __name__ == "__main__":

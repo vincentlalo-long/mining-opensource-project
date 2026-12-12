@@ -7,6 +7,8 @@ import uuid
 import zipfile
 from pathlib import Path
 
+from gh_ecosystem.aws_credentials import profile_environment, profile_pod_environment, rotating_profile
+
 
 AWS_SESSION_ENV = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
 
@@ -25,6 +27,8 @@ def aws_warehouse_scope(config):
 
 
 def aws_s3_pod_environment(config):
+    if rotating_profile(config):
+        return profile_pod_environment()
     secret = f"gh-{aws_warehouse_scope(config)}-s3-writer"
     return [
         {"name": name, "valueFrom": {"secretKeyRef": {"name": secret, "key": name}}}
@@ -92,7 +96,18 @@ def spark_settings(config, environ=None):
     if endpoint is not None:
         settings[prefix + ".s3.endpoint"] = endpoint
         settings["spark.hadoop.fs.s3a.endpoint"] = endpoint
-    if aws:
+    if aws and rotating_profile(config):
+        if any(environ.get(name) != value for name, value in profile_environment().items()):
+            raise ValueError("Spark requires the mounted rotating AWS profile")
+        if any(environ.get(name) for name in AWS_SESSION_ENV):
+            raise ValueError("Static AWS environment credentials must not shadow the rotating profile")
+        settings[prefix + ".client.credentials-provider"] = (
+            "software.amazon.awssdk.auth.credentials.ProfileCredentialsProvider"
+        )
+        settings["spark.hadoop.fs.s3a.aws.credentials.provider"] = (
+            "com.amazonaws.auth.profile.ProfileCredentialsProvider"
+        )
+    elif aws:
         for name in AWS_SESSION_ENV:
             if not environ.get(name):
                 raise ValueError(f"Missing credential environment variable: {name}")

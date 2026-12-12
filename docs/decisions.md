@@ -213,3 +213,10 @@ Giữ image theo repository digest bất biến, ưu tiên bản local đã xác
 Chặn fallback credentials ở mọi đường raw AWS; dùng session ingest tạm thời có expiry rõ ràng, không đọc profile mặc định hay metadata. Runner root-owned được ghim commit và cấu hình, SSM document không nhận lệnh hoặc credentials tùy ý. Owner cấp session workload và mã hóa bundle bằng OpenSSL CMS trước khi tải lên đúng một key trong bucket hiện có; host chỉ cần đọc ciphertext tại key đó, khóa giải mã giữ root-only. Không đưa plaintext credentials vào tham số SSM hoặc log.
 
 Polling cần GetCommandInvocation với resource wildcard giới hạn vùng; không cấp quyền liệt kê command. Ghi rõ giới hạn IAM này cho owner, không giả định đã khóa đọc kết quả theo instance. Script chỉ xuất phase/status đã định nghĩa. Đóng băng kiến trúc sau kiểm thử liên quan; bước kế tiếp là dựng Kubernetes và smoke một giờ khi có phê duyệt cùng credentials, chỉ mở lại vấn đề bảo mật nếu gặp blocker runtime hoặc lỗ hổng nghiêm trọng. AWS-014 vẫn hoàn thành một phần đến khi kiểm chứng cloud thành công.
+
+
+## D-034 — Phiên AWS tự gia hạn và checkpoint theo stage
+
+Giữ luồng session tường minh của D-033 cho bootstrap ngắn và rollback. Chế độ `rotating-profile` dùng IAM role đã ghim của EC2 để gia hạn bốn phiên workload hiện có. Spark và Trino đọc phiên qua profile riêng được mount theo namespace. Ingest đọc profile chỉ root truy cập trên host. Việc gia hạn cập nhật các Secret riêng của profile, giữ mật khẩu ứng dụng trong Secret hiện có. Nghiệm thu cloud phải kiểm tra ứng dụng đang chạy vượt thời điểm hết hạn của phiên ban đầu.
+
+`make backfill` chốt checkpoint sau khi mỗi batch Bronze qua đối chiếu Trino, rồi chạy Silver và Gold khi đã đủ phạm vi. `make aws-cache` đối chiếu UUID scratch và checksum khi sao chép cache. Phép đo capacity dùng một archive UTC trong warehouse demo và một Iceberg snapshot cố định.
