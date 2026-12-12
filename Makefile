@@ -8,6 +8,8 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
+.PHONY: test-release release-check
+
 CONFIG  ?= config/dev.yml
 HOUR    ?= 2024-01-01-0
 SCOPE_HOUR ?=
@@ -145,6 +147,11 @@ test-fault: ## exercise fault injection config checks, log parsing, idempotency 
 	$(PY) -m unittest discover -s tests -p 'test_fault.py' -v
 	$(PY) -m unittest discover -s tests -p 'test_worker_fault.py' -v
 
+test-release: ## validate offline release configuration and deployment safety
+	$(PY) -m unittest discover -s tests -p 'test_release_config.py' -v
+
+release-check: check test test-release ## run the essential offline release gate
+
 bronze: ## raw .json.gz -> bronze.events; SCOPE_HOUR=... for one UTC hour
 	$(call require,jobs/build_bronze.py)
 	$(PY) -m gh_ecosystem.spark_submit --job bronze --config $(CONFIG) $(if $(SCOPE_HOUR),--hour $(SCOPE_HOUR),)
@@ -216,3 +223,11 @@ demo-run: ## rebuild demo from shared immutable raw (use the scoped demo config)
 
 demo-reset: ## preview demo catalog reset; APPLY=1 unregisters tables and retains S3 files
 	$(PY) -m gh_ecosystem.demo --config $(CONFIG) $(if $(filter 1,$(APPLY)),--apply,)
+
+.PHONY: test-demo-spark
+test-demo-spark: ## verify catalog-only reset with a tiny isolated Spark fixture
+	DEMO_SPARK_TEST=1 $(PY) -m unittest discover -s tests -p 'test_demo_spark.py' -v
+
+.PHONY: test-workers-spark
+test-workers-spark: ## verify pinned Iceberg reads and query digest with mocked worker topology
+	WORKER_SPARK_TEST=1 $(PY) -m unittest discover -s tests -p 'test_worker_experiment_spark.py' -v

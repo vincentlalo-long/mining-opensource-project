@@ -74,6 +74,15 @@ def payload():
 
 
 class ScopeAndIdentityTests(unittest.TestCase):
+    def test_task_io_failure_is_not_executor_loss_evidence(self):
+        victim = {'executor_id': '1'}
+        ordinary_failure = ('Lost task 0.0 in stage 3.0 (TID 9) '
+                            '(10.42.0.1 executor 1): java.io.IOException reading data')
+        self.assertIsNone(fault.loss_line(ordinary_failure, victim))
+        explicit_failure = ('Lost task 0.0 in stage 3.0 (TID 9) '
+                            '(10.42.0.1 executor 1): ExecutorLostFailure (executor 1 exited)')
+        self.assertEqual(fault.loss_line(explicit_failure, victim), explicit_failure)
+
     def test_loss_and_retry_proof_are_bound_to_selected_executor_and_stage(self):
         victim = dict(task(), pod_uid='worker-uid-a')
         logs = ('Lost executor 7\nStarting task 0.1 in stage 99.0 (TID 13)\n'

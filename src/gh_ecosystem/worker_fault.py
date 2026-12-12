@@ -22,7 +22,7 @@ from gh_ecosystem.ingest import utc_now
 
 _NAME = re.compile(r'[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?')
 _APP = re.compile(r'^WORKER_QUERY_STARTED=([A-Za-z0-9_-]+)$', re.MULTILINE)
-_LOSS = re.compile(r'(?:Lost executor|ExecutorLost|Removing executor|executor .* lost|lost task)', re.I)
+_LOSS = re.compile(r'(?:Lost executor|ExecutorLost|Removing executor|executor .* lost)', re.I)
 
 
 def validate_fault_scope(config):

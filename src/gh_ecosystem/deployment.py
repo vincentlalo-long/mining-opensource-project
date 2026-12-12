@@ -1,5 +1,7 @@
 """Resolve and guard deployment-specific Kubernetes and Trino targets."""
 
+from __future__ import annotations
+
 import re
 import subprocess
 from dataclasses import dataclass

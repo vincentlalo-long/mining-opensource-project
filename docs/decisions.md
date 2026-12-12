@@ -189,3 +189,9 @@ Giữ đúng một EC2, k3d/Spark Standalone, hai worker mặc định và đư�
 AWS-010 dùng truy vấn tổng hợp hiện có để đo từng cấu hình worker. AWS-011 dùng phục hồi tự nhiên của Spark, xác minh task đang chạy trước khi xóa worker theo UID. Sáu nhóm thí nghiệm học thuật vẫn bắt buộc; tải lớn và bằng chứng phục hồi thật chờ AWS. AWS-013 nghiệm thu cục bộ và ghi rõ phần hoãn lại.
 
 Giữ lịch sử main cục bộ, không tự tạo nhánh hoặc push. Sau AWS-013, chủ dự án tạo và push aws-deployment từ HEAD đã kiểm chứng; EC2 triển khai đúng nhánh và commit đó. Sửa lỗi cloud trên aws-deployment; chỉ merge main sau AWS-014/015 và phê duyệt của chủ dự án. Không thêm repository hay CI/CD.
+
+## D-030 — Phân biệt nghiệm thu cục bộ và bootstrap AWS
+
+Nghiệm thu cục bộ dùng bộ unit test không mạng, cấu hình render offline và fixture Spark nhỏ. Kiểm tra reset JDBC dùng PostgreSQL cùng kho tệp cục bộ để xác nhận DROP không PURGE giữ nguyên tệp; không coi đây là bằng chứng IAM hoặc S3 thật. Các cấu hình pipeline, demo và thí nghiệm phải là tệp đầy đủ vì load_config không merge overlay; ví dụ giữ giá trị chưa biết ở null để chặn chạy nhầm.
+
+Kiểm toán mã xác nhận make up ở chế độ AWS chỉ render, doctor hiện dành cho local. Bootstrap host/cụm/dịch vụ, gắn PV/PVC EBS, Secrets/catalog và IAM theo scope còn thiếu; phải hoàn thiện, review trên aws-deployment trong AWS-014 trước khi chi tiền. Template hiện dùng một bucket với các prefix raw/main/demo và host role; không suy diễn rằng đã có quyền reader/writer riêng hay raw bất biến ở cấp policy. Chỉ thực hiện cloud sau phê duyệt của chủ dự án.

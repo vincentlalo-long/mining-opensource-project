@@ -16,7 +16,7 @@
       "silver": "silver",
       "gold": "gold"
     },
-    "s3_endpoint": "http://localhost:9000",
+    "s3_endpoint": null,
     "s3_region": "ap-southeast-1",
     "s3_path_style_access": false,
     "s3_access_key_env": "AWS_ACCESS_KEY_ID",
@@ -28,15 +28,16 @@
   "spark": {
     "master": "spark://spark-master.gh-demo.svc.cluster.local:7077",
     "session_timezone": "UTC",
-    "shuffle_partitions": 4,
-    "driver_memory": "768m",
-    "executor_memory": "512m",
-    "executor_cores": 1,
-    "executor_instances": 1,
+    "shuffle_partitions": 128,
+    "driver_memory": "4g",
+    "executor_memory": "16g",
+    "executor_cores": 4,
+    "executor_instances": 2,
     "job_timeout_seconds": 900,
-    "driver_memory_overhead": "512m",
+    "driver_memory_overhead": "2g",
     "cache_batch_rows": 128,
-    "profile_config": "config/aws-profiles.example.yml"
+    "profile_config": "config/aws-profiles.example.yml",
+    "driver_cores": 2
   },
   "iceberg": {
     "catalog_name": "gh_ecosystem",

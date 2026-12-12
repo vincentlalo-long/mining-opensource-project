@@ -278,12 +278,12 @@ class FaultUnitTests(unittest.TestCase):
 
     def test_evidence_path_for_config_uses_experiments_parent_dir(self):
         cfg = copy.deepcopy(CLUSTER)
-        cfg["inspection"]["experiments_path"] = "/tmp/custom-results/experiments.csv"
+        cfg["inspection"]["experiments_path"] = str(Path(tempfile.gettempdir()) / "custom-results/experiments.csv")
         self.assertEqual(
             evidence_path_for_config(cfg),
             resolve_experiments_path(cfg).parent / "issue_24_fault.json",
         )
-        self.assertEqual(evidence_path_for_config(cfg), Path("/tmp/custom-results/issue_24_fault.json"))
+        self.assertEqual(evidence_path_for_config(cfg), Path(tempfile.gettempdir()) / "custom-results/issue_24_fault.json")
 
 
 def _pod_payload(*specs):

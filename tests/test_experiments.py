@@ -190,8 +190,8 @@ class ValidationTests(unittest.TestCase):
             ROOT / "results/experiments.csv",
         )
         self.assertEqual(
-            resolve_experiments_path({"inspection": {"experiments_path": "/tmp/custom/experiments.csv"}}),
-            Path("/tmp/custom/experiments.csv"),
+            resolve_experiments_path({"inspection": {"experiments_path": str(Path(tempfile.gettempdir()) / "custom/experiments.csv")}}),
+            Path(tempfile.gettempdir()) / "custom/experiments.csv",
         )
 
         from gh_ecosystem.ingest import load_config
