@@ -94,12 +94,15 @@ class DeploymentTests(unittest.TestCase):
                 spark_submit.trino_query(config(), "SELECT 1")
         request.assert_not_called()
 
-    def test_fault_refuses_aws_before_listing_or_deleting_pods(self):
-        with patch.object(fault, "load_config", return_value=config()), \
-                patch.object(spark_submit, "kube") as command:
-            with self.assertRaisesRegex(ValueError, "context-scoped"):
+    def test_fault_refuses_aws_main_before_listing_or_deleting_pods(self):
+        main = config(warehouse_scope="main", namespace="gh", trino_catalog="iceberg")
+        with patch.object(fault, "load_config", return_value=main), \
+                patch.object(spark_submit, "kube") as command, \
+                patch("gh_ecosystem.worker_fault._kube") as scoped_command:
+            with self.assertRaisesRegex(ValueError, "Demo requires AWS demo scope"):
                 fault.run_fault_experiment("fixture.yml")
         command.assert_not_called()
+        scoped_command.assert_not_called()
 
     def test_trino_service_and_deployment_can_have_distinct_names(self):
         settings = config(trino_service="sql", trino_deployment="coordinator")

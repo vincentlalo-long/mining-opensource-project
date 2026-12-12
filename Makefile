@@ -143,6 +143,7 @@ test-scale-spark: ## run real Spark/Iceberg EXP-023 multi-scale benchmark and pl
 
 test-fault: ## exercise fault injection config checks, log parsing, idempotency and harness wiring
 	$(PY) -m unittest discover -s tests -p 'test_fault.py' -v
+	$(PY) -m unittest discover -s tests -p 'test_worker_fault.py' -v
 
 bronze: ## raw .json.gz -> bronze.events; SCOPE_HOUR=... for one UTC hour
 	$(call require,jobs/build_bronze.py)

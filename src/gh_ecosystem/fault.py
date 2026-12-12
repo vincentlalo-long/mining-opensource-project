@@ -476,7 +476,8 @@ def run_fault_experiment(config_path: str | Path, *, poll_interval: float = 2.0)
     """Run fault injection + clean Gold idempotency re-run and record EXP-024 evidence."""
     config = load_config(config_path)
     if resolve_target(config).mode == "aws":
-        raise ValueError("AWS fault execution requires a context-scoped fault harness")
+        from gh_ecosystem.worker_fault import run_fault_experiment as run_worker_fault
+        return run_worker_fault(config, config_path, poll_interval=poll_interval)
     validate_fault_config(config)
 
     csv_path = resolve_experiments_path(config)
