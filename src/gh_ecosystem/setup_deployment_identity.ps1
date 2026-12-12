@@ -18,7 +18,7 @@ if ($region -ne 'ap-southeast-2' -or $account -notmatch '^\d{12}$' -or $instance
 $owner=$c.bootstrap.operator_role_arn
 $prefix="arn:aws:iam::${account}:role/gh-ecosystem-"
 function Get-GhAwsExecutable {
-  $application=Get-Command -Name aws -CommandType Application -ErrorAction SilentlyContinue
+  $application=Get-Command -Name aws -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($application) { return $application.Source }
   # make/Conda shells may inherit an old PATH after the per-user CLI install.
   foreach ($directory in @($env:LOCALAPPDATA,$env:ProgramFiles)) {
