@@ -184,7 +184,7 @@ doctor: ## check docker, k3d, kubectl, ports, disk, memory and config parity
 	$(PY) -m gh_ecosystem.platform --config $(CONFIG) doctor
 
 spark-profile: ## render a worker profile; explicit APPLY=1 enables an admitted AWS-only switch
-	$(PY) -m gh_ecosystem.platform --config $(CONFIG) spark-profile $(if $(PROFILE),--profile $(PROFILE),) $(if $(WORKERS),--workers $(WORKERS),) $(if $(filter 1,$(APPLY)),--apply,)
+	$(PY) -m gh_ecosystem.platform --config $(CONFIG) spark-profile $(if $(PROFILE),--profile $(PROFILE),) $(if $(WORKERS),--workers $(WORKERS),) $(if $(filter 1,$(APPLY)),--apply,) $(if $(filter 1,$(DRAIN)),--drain,)
 
 up: ## create k3d and run MinIO/Spark/Trino/Superset smoke checks
 	$(PY) -m gh_ecosystem.platform --config $(CONFIG) up --hour $(SMOKE_HOUR) $(if $(filter 1,$(INFRASTRUCTURE_PLAN)),--render,)

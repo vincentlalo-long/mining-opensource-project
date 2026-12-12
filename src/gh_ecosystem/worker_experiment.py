@@ -14,7 +14,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from gh_ecosystem.ingest import load_config, utc_now
+from gh_ecosystem.ingest import load_config, parse_hour, utc_now
 from gh_ecosystem.scale_experiment import build_scale_query_df, _fetch_spark_ui_json
 from gh_ecosystem.spark_runtime import create_spark, sql_identifier
 
@@ -70,6 +70,11 @@ def validate_worker_config(config):
         raise ValueError('AWS worker measurements cannot be labelled local fixtures')
     if not config['spark']['master'].startswith('spark://'):
         raise ValueError('Worker measurements require Spark Standalone, including local fixtures')
+    archive_hour = settings.get("archive_hour")
+    if archive_hour is not None:
+        parse_hour(archive_hour)
+        if aws and config["deployment"].get("warehouse_scope") != "demo":
+            raise ValueError("Single-archive worker measurements on AWS require the demo warehouse")
     return settings
 
 
@@ -174,6 +179,12 @@ def run_worker_benchmark(config, *, spark=None):
         if len(known) != 1 or int(known[0].snapshot_id) != snapshot:
             raise ValueError('Pinned Iceberg snapshot does not exist')
         source = spark.read.format('iceberg').option('snapshot-id', str(snapshot)).load(table)
+        archive_hour = settings.get("archive_hour")
+        if archive_hour is not None:
+            expected_source = f"{config['source']['base_url'].rstrip('/')}/{archive_hour}.json.gz"
+            sources = source.select("source_file").distinct().limit(2).collect()
+            if [row.source_file for row in sources] != [expected_source]:
+                raise ValueError("Pinned snapshot must contain exactly the requested GH Archive hour")
         files = spark.read.format('iceberg').option('snapshot-id', str(snapshot)).load(table + '.files')
         input_rows = int(source.count())
         if input_rows <= 0:
@@ -205,6 +216,7 @@ def run_worker_benchmark(config, *, spark=None):
             'status': 'success', 'run_id': str(uuid.uuid4()), 'recorded_at': utc_now(),
             'query_id': QUERY_ID, 'query_sha256': query_sha256(), 'source_table': table,
             'snapshot_id': snapshot, 'input_rows': input_rows, 'input_bytes': input_bytes,
+            'archive_hour': archive_hour,
             'input_bytes_kind': 'pinned_snapshot_file_bytes_not_measured_scan_bytes',
             'elapsed_seconds': elapsed, 'timer': 'query_collect_only_excludes_count_metadata_and_startup',
             'cache_condition': 'uncontrolled_filesystem_cache_after_input_count_no_dataframe_cache',
@@ -226,6 +238,8 @@ def run_worker_benchmark(config, *, spark=None):
 
 def validate_payload(config, payload):
     settings = validate_worker_config(config)
+    if payload.get("archive_hour") != settings.get("archive_hour"):
+        raise ValueError("Worker evidence does not match the requested archive hour")
     if (payload.get('status') != 'success' or payload.get('snapshot_id') != settings['snapshot_id']
             or payload.get('query_id') != QUERY_ID or payload.get('query_sha256') != query_sha256()
             or payload.get('source_table') != _source_table(config)):

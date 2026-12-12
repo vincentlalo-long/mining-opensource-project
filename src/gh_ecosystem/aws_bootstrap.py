@@ -182,7 +182,10 @@ def manifests(config):
             'spec':{'podSelector':{},'policyTypes':['Egress'],'egress':[{'to':[{'ipBlock':{'cidr':'0.0.0.0/0','except':['169.254.169.254/32']}}]}]}})
     return objects
 
-def _kube(target,*args,data=None):return run(target.kubectl('--request-timeout=30s',*args),data=data)
+def _kube(target, *args, data=None):
+    # Apply lists can contain main, demo and cluster-scoped resources.
+    namespaced = args[0] != "apply" and "-A" not in args
+    return run(target.kubectl("--request-timeout=30s", *args, namespaced=namespaced), data=data)
 
 def apply(config, secret_file=None):
     require_ec2();target,plan=validate(config)

@@ -357,13 +357,13 @@ def validate_worker_deployment(config, deployment, *, secret_version=None):
 
 
 def cluster_submit(config, hour=None, *, job="bronze"):
+    target = resolve_target(config)
+    target.require_active_context()
     timeout = config["spark"].get("job_timeout_seconds_by_stage", {}).get(job)
     if timeout is not None:
         if type(timeout) is not int or timeout <= 0:
             raise ValueError(f"Spark job timeout for {job} must be a positive integer")
         config = {**config, "spark": {**config["spark"], "job_timeout_seconds": timeout}}
-    target = resolve_target(config)
-    target.require_active_context()
     lease = profile_admission_lock(config) if target.mode == "aws" else nullcontext()
     with lease:
         return _run_cluster_job(config, target, hour, job)

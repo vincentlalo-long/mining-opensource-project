@@ -41,6 +41,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result['status'],'bootstrapped')
         self.assertFalse(any('delete' in cmd for cmd in commands))
         self.assertTrue(any('rollout' in cmd and 'deployment/superset' in cmd for cmd in commands))
+        self.assertTrue(all("-n" not in cmd for cmd in commands if "apply" in cmd))
     def test_template_never_formats_or_selects_volumes_by_size(self):
         text=(ROOT/'infra/aws/template.yml').read_text()
         self.assertNotIn('mkfs',text)

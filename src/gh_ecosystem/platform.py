@@ -489,9 +489,11 @@ def registered_worker_profile(workers, profile):
     )
 
 
-def switch_profile(config, name=None, workers=None, *, apply=False):
+def switch_profile(config, name=None, workers=None, *, apply=False, drain=False):
     settings = load_config(config)
     target, profile, worker = worker_profile_plan(settings, name, workers)
+    if drain and not apply:
+        raise ValueError("Draining an AWS worker pool requires explicit apply")
     if not apply:
         print(json.dumps({"worker": worker, "spark": profile.spark_settings()}, indent=2))
         return 0
@@ -533,6 +535,16 @@ def switch_profile(config, name=None, workers=None, *, apply=False):
         if any(item.get("metadata", {}).get("labels", {}).get("gh-ecosystem-profile") != "managed"
                for item in deployments):
             raise CheckError("Refusing to replace a worker deployment outside the managed AWS profile")
+        if drain:
+            if deployments:
+                run(target.kubectl("scale", "deployment/spark-worker", "--replicas=0", "--timeout=120s"))
+                run(target.kubectl("rollout", "status", "deployment/spark-worker", "--timeout=120s"))
+                deadline = time.monotonic() + 60
+                while query("get", "pods", "-l", "app=spark-worker", "-o", "json", namespaced=True):
+                    if time.monotonic() >= deadline:
+                        raise CheckError("Old Spark worker pods did not drain")
+                    time.sleep(2)
+            return 0
         if pods or any(item.get("spec", {}).get("replicas", 0) for item in deployments):
             raise CheckError("Drain all old Spark workers before applying a new profile")
         if rotating_profile(settings):
@@ -565,6 +577,7 @@ def main(argv=None):
     profile_parser.add_argument("--profile")
     profile_parser.add_argument("--workers", type=int)
     profile_parser.add_argument("--apply", action="store_true")
+    profile_parser.add_argument("--drain", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "doctor":
@@ -572,7 +585,7 @@ def main(argv=None):
         if args.command == "up":
             return up(args.config, args.hour, render=args.render)
         if args.command == "spark-profile":
-            return switch_profile(args.config, args.profile, args.workers, apply=args.apply)
+            return switch_profile(args.config, args.profile, args.workers, apply=args.apply, drain=args.drain)
         if args.command == "down":
             return down(args.config)
     except (CheckError, ValueError, OSError, subprocess.TimeoutExpired) as error:
