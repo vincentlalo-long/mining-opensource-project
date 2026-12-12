@@ -57,9 +57,9 @@ def host_script(config):
              'test "$(git branch --show-current)" = aws-deployment || exit 1',
              'test "$(git rev-parse HEAD)" = ' + shlex.quote(commit) + ' || exit 1',
              'test -z "$(git status --porcelain --untracked-files=no)" || { echo "Tracked checkout is dirty" >&2; exit 1; }',
+             'test -z "$(find . -path ./.local -prune -o \( ! -user root -o -perm /022 \) -print -quit)" || { echo "Use a root-owned non-writable trusted checkout" >&2; exit 1; }',
              'apt-get update',
-             'DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl unzip make git python3 '
-             + shlex.quote('docker.io=' + version),
+             'DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl unzip make git python3',
              'work=$(mktemp -d)', 'trap \'rm -rf -- "$work"\' EXIT']
     for name, (url, digest) in artifacts.items():
         destination = '"$work/' + name + '"'
@@ -67,10 +67,11 @@ def host_script(config):
                   'printf \'%s  %s\\n\' ' + shlex.quote(digest) + ' ' + destination + ' | sha256sum --check --status']
         if name == 'aws_cli':
             lines += ['unzip -q "$work/aws_cli" -d "$work"',
-                      '"$work/aws/install" --update --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli']
+                      '"$work/aws/install" --update --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli',
+                      'chmod -R a+rX /usr/local/aws-cli']
         else:
             lines += ['install -m 0755 ' + destination + ' /usr/local/bin/' + name]
-    lines += ['systemctl enable --now docker',
+    lines += ['true',
               'mount_verified() {', '  uuid=$1; target=$2',
               '  device=$(blkid -U "$uuid")', '  test -b "$device" || exit 1',
               '  test "$(blkid -s TYPE -o value "$device")" = ext4 || exit 1',
@@ -85,6 +86,30 @@ def host_script(config):
               '  else', '    printf \'%s\\n\' "$expected" >> /etc/fstab', '  fi', '}',
               *['mount_verified ' + shlex.quote(uid) + ' ' + shlex.quote(str(path))
                 for uid, path in zip(uuids, paths)],
+              'test -z "$(git status --porcelain --untracked-files=no)" || exit 1',
+              'install -d -m 0755 /etc/docker /etc/containerd /etc/systemd/system/docker.service.d /etc/systemd/system/containerd.service.d',
+              'python3 - '+shlex.quote(str(paths[1]))+' <<\'PY_STORAGE\'',
+              'import json, pathlib, sys',
+              'scratch=sys.argv[1]',
+              'configs={"/etc/docker/daemon.json":json.dumps({"data-root":scratch+"/docker"}),"/etc/containerd/config.toml":"version = 3\\nroot = "+json.dumps(scratch+"/containerd")+"\\nstate = \\"/run/containerd\\"\\n"}',
+              'for name,text in configs.items():',
+              ' p=pathlib.Path(name)',
+              ' if p.exists():',
+              '  same=(json.loads(p.read_text())==json.loads(text)) if name.endswith(".json") else p.read_text().strip()==text.strip()',
+              '  if not same: raise SystemExit("Existing runtime config differs; review manually: "+name)',
+              ' else:',
+              '  legacy=pathlib.Path("/var/lib/docker" if name.endswith(".json") else "/var/lib/containerd")',
+              '  if legacy.exists() and any(legacy.iterdir()): raise SystemExit("Existing runtime data; no automatic migration")',
+              '  p.write_text(text)',
+              'PY_STORAGE',
+              'test -e /etc/systemd/system/docker.service.d/storage.conf || printf "[Unit]\\nRequiresMountsFor=%s %s\\n" '+shlex.quote(str(paths[0]))+' '+shlex.quote(str(paths[1]))+' > /etc/systemd/system/docker.service.d/storage.conf',
+              'test -e /etc/systemd/system/containerd.service.d/storage.conf || printf "[Unit]\\nRequiresMountsFor=%s\\n" '+shlex.quote(str(paths[1]))+' > /etc/systemd/system/containerd.service.d/storage.conf',
+              'grep -F '+shlex.quote(str(paths[1]))+' /etc/systemd/system/docker.service.d/storage.conf >/dev/null || exit 1',
+              'grep -F '+shlex.quote(str(paths[0]))+' /etc/systemd/system/docker.service.d/storage.conf >/dev/null || exit 1',
+              'grep -F '+shlex.quote(str(paths[1]))+' /etc/systemd/system/containerd.service.d/storage.conf >/dev/null || exit 1',
+              'systemctl daemon-reload',
+              'DEBIAN_FRONTEND=noninteractive apt-get install -y '+shlex.quote('docker.io='+version),
+              'systemctl enable --now containerd docker',
               'docker version', 'k3d version', 'kubectl version --client', 'aws --version']
     return '\n'.join(lines) + '\n'
 

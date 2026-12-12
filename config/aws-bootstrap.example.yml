@@ -17,7 +17,7 @@
       "gold": "gold"
     },
     "s3_endpoint": null,
-    "s3_region": "ap-southeast-1",
+    "s3_region": "ap-southeast-2",
     "s3_path_style_access": false,
     "s3_access_key_env": "AWS_ACCESS_KEY_ID",
     "s3_secret_key_env": "AWS_SECRET_ACCESS_KEY",
@@ -99,7 +99,7 @@
   },
   "infra": {
     "account_id": null,
-    "region": "ap-southeast-1",
+    "region": "ap-southeast-2",
     "stack_name": "gh-ecosystem",
     "instance_type": "m7i.4xlarge",
     "operator_arn": null,
@@ -145,5 +145,10 @@
         "sha256": null
       }
     }
+  },
+  "backfill": {
+    "batch_hours": 1,
+    "checkpoint_path": ".local/backfill-checkpoint.json",
+    "ingest_expires_at": null
   }
 }

@@ -48,7 +48,7 @@ if command == "sts get-caller-identity":
           "Arn": value("FAKE_AWS_ARN", "arn:aws:iam::123456789012:user/operator"),
           "UserId": "AIDAFIXTURE"})
 if command == "configure get":
-    region = value("FAKE_AWS_REGION", "ap-southeast-1")
+    region = value("FAKE_AWS_REGION", "ap-southeast-2")
     if region == "unset":
         raise SystemExit(1)
     print(region)
@@ -120,7 +120,7 @@ class AwsPlatformTests(unittest.TestCase):
         config = load_config(ROOT / "config/aws.example.yml")
         config["infra"] = {
             "account_id": ACCOUNT,
-            "region": "ap-southeast-1",
+            "region": "ap-southeast-2",
             "stack_name": "gh-ecosystem",
             "instance_type": "m7i.4xlarge",
             "operator_arn": ARN,
@@ -174,7 +174,6 @@ class AwsPlatformTests(unittest.TestCase):
             ({"budget_usd": 250}, "budget"),
             ({"account_id": "1234"}, "account_id"),
             ({"operator_arn": "operator"}, "operator_arn"),
-            ({"budget_email": None}, "budget_email"),
             ({"budget_email": "not-an-address"}, "budget_email"),
         ):
             with self.subTest(overrides=overrides), self.assertRaisesRegex(ValueError, message):
@@ -186,7 +185,7 @@ class AwsPlatformTests(unittest.TestCase):
 
     def test_default_bucket_name_is_scoped_to_the_account_and_region(self):
         settings = aws_platform.settings_from(self.settings())
-        self.assertEqual(settings["bucket_name"], f"gh-ecosystem-{ACCOUNT}-ap-southeast-1")
+        self.assertEqual(settings["bucket_name"], f"gh-ecosystem-{ACCOUNT}-ap-southeast-2")
         with self.assertRaisesRegex(ValueError, "bucket_name"):
             aws_platform.settings_from(self.settings(bucket_name="Not A Bucket"))
 

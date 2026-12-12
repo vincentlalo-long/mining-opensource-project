@@ -201,3 +201,9 @@ Kiểm toán mã xác nhận make up ở chế độ AWS chỉ render, doctor hi
 AWS-014 bổ sung các target Make render host installer, policy IAM, yêu cầu Secret và manifest dịch vụ; apply chỉ chạy trên EC2 với đúng nhánh, commit và UUID filesystem. Giữ PV/PVC state theo Retain, PostgreSQL catalog riêng, hai worker main và pool demo tắt mặc định, Trino đọc hai catalog và Superset lưu state. Không format hay chọn EBS theo dung lượng; chủ dự án xác minh volume mới và chuẩn bị filesystem theo phê duyệt riêng.
 
 Secret thật chỉ nằm trong tệp private hoặc Kubernetes; các template công khai chứa null. Trino nhận session base riêng chỉ assume reader role, không nhận quyền host/writer và không fallback IMDS. Policy chỉ được sinh offline, quyền thật và cloud smoke chưa kiểm chứng. Theo chỉ dẫn giới hạn quota mới, chỉ chạy test bị ảnh hưởng và tự review một lượt; AWS-014 giữ trạng thái hoàn thành một phần đến khi nghiệm thu cloud. Không gọi AWS, cấp tài nguyên, push hay merge trong bước này.
+
+## D-032 — Hoàn thiện AWS-014 theo môi trường Sydney
+
+Sydney là vùng triển khai đã được chủ dự án duyệt; không chuyển tài nguyên về Singapore. Đồng bộ định nghĩa bucket/endpoint policy và phạm vi budget theo cấu hình đã báo cáo, nhưng chỉ áp dụng sau review drift/change set riêng. Email budget được phép bỏ trống: vẫn giữ budget, không tạo email notification và không coi budget là giới hạn chi tiêu cứng.
+
+Giữ image theo repository digest bất biến, ưu tiên bản local đã xác minh và kiểm tra lại trên từng node sau import; không đổi sang tag hoặc image ID. Checkout chạy root phải thuộc root và không cho group/world ghi. Mount EBS theo UUID trước khi khởi động runtime; không tự di chuyển hay xóa dữ liệu cũ. Backfill chạy batch giới hạn với checkpoint, kiểm tra TTL trước mỗi batch và từng Spark job; refresh credentials và rollout là thao tác riêng của chủ dự án. AWS-014 tiếp tục hoàn thành một phần đến khi kiểm chứng runtime cloud thành công; AWS-015 dành cho pilot.

@@ -17,9 +17,13 @@ from gh_ecosystem.spark_runtime import AWS_SESSION_ENV
 ROOT=platform.ROOT
 
 def run(command, *, data=None):
-    result=subprocess.run(command,input=data,text=True,capture_output=True,timeout=600)
+    print('Bootstrap stage: '+command[0]+' '+(' '.join(command[1:3]) if command[0] not in ('bash','kubectl') else '(scoped operation)'),file=sys.stderr,flush=True)
+    try:
+        result=subprocess.run(command,input=data,text=True,capture_output=True,timeout=600)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('Bootstrap stage timed out after 600 seconds: '+command[0]) from None
     if result.returncode:
-        raise RuntimeError('Bootstrap command failed: '+command[0]+' (details suppressed; inspect scoped service status)')
+        raise RuntimeError('Bootstrap command failed: '+command[0]+' exit='+str(result.returncode)+'; inspect service events/logs through the pinned context (Secret output suppressed)')
     return result.stdout
 
 def require_ec2():
@@ -174,6 +178,9 @@ def apply(config, secret_file=None):
     for scope,path in config['deployment']['mounts'].items():
         actual=run(['findmnt','--mountpoint',path,'--noheadings','--output','UUID']).strip()
         if actual!=config['bootstrap']['filesystem_uuids'][scope]:raise ValueError('EBS UUID/mount mismatch')
+    from gh_ecosystem.aws_hardening import trusted_checkout
+    trusted_checkout(ROOT)
+    if run(['git','status','--porcelain','--untracked-files=no']).strip():raise ValueError('Tracked checkout is dirty')
     state=config['deployment']['mounts']['state']
     run(['install','-d','-m','0700','-o','70','-g','70',state+'/postgres'])
     run(['install','-d','-m','0700','-o','1000','-g','1000',state+'/superset'])
@@ -212,7 +219,8 @@ def apply(config, secret_file=None):
             selected=[o for o in objects if o['kind']==kind]
             if selected:_kube(target,'apply','-f','-',data=json.dumps({'apiVersion':'v1','kind':'List','items':selected}))
         for image in [plan['image_pins']['spark'],plan['image_pins']['superset'],*config['bootstrap']['images'].values()]:
-            run(['docker','pull',image]);run(['k3d','image','import',image,'-c',target.cluster_name])
+            from gh_ecosystem.aws_hardening import import_image
+            import_image(image,target.cluster_name,run)
         pg=[o for o in objects if o['metadata']['name']=='postgres']
         _kube(target,'apply','-f','-',data=json.dumps({'apiVersion':'v1','kind':'List','items':pg}))
         _kube(target,'rollout','status','deployment/postgres','--timeout=300s')

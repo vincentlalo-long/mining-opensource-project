@@ -15,7 +15,7 @@ from gh_ecosystem.ingest import load_config
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE_PATH = ROOT / "infra/aws/template.yml"
-PINNED_REGION = "ap-southeast-1"
+PINNED_REGION = "ap-southeast-2"
 PINNED_INSTANCE_TYPE = "m7i.4xlarge"
 INSTANCE_LOGICAL_ID = "PipelineInstance"
 INSTANCE_ROLE_TAG = ("gh-ecosystem-role", "pipeline")
@@ -170,7 +170,7 @@ def settings_from(config):
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", bucket):
         raise ValueError("infra.bucket_name must be a lowercase S3 bucket name or null")
     email = _optional_string(infra, "budget_email")
-    if email is None or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+    if email is not None and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise ValueError("infra.budget_email must be an explicit address for the budget warning")
     admin_cidr = _optional_string(infra, "admin_cidr")
     if admin_cidr is not None and not re.fullmatch(r"([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}", admin_cidr):
@@ -287,8 +287,9 @@ def _parameters(settings):
         ("AmiId", settings["ami_id"] or ""),
         ("BudgetUsd", str(settings["budget_usd"])),
         ("WarningUsd", str(settings["warning_usd"])),
+        ("BudgetEmail", settings["budget_email"] or ""),
     ]
-    for name in ("bucket_name", "budget_email", "admin_cidr"):
+    for name in ("bucket_name", "admin_cidr"):
         if settings[name]:
             pairs.append(({
                 "bucket_name": "BucketName",

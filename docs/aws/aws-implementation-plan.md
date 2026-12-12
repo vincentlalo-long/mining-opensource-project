@@ -1,5 +1,38 @@
 # AWS implementation and release plan
 
+## AWS-014 hardening reconciliation (Sydney)
+
+The approved deployed region is `ap-southeast-2`. Do not migrate or recreate the existing stack in Singapore. AWS-014 remains partially complete until cloud runtime validation; AWS-015 remains the pilot. No automatic push, AWS call, infrastructure update or bootstrap apply is authorized by local implementation work.
+
+Use a reviewed, clean **root-owned** checkout without group/world write permission for privileged bootstrap. Do not add `safe.directory=*`. The existing ssm-user-owned checkout is not suitable for root execution. Have the owner transfer/push the reviewed revision, create a separate trusted root checkout, verify its commit and set `bootstrap.source_revision` accordingly. Keep private configuration/Secrets mode 0600 and preserve existing database/Superset values.
+
+The host installer verifies UUID mounts before runtime installation/start. It configures Docker and containerd on scratch with mount dependencies, refuses conflicting configuration or nonempty legacy runtime data, and never migrates/deletes data. Existing manually configured EC2 storage should be inspected rather than re-running host apply blindly. AWS CLI installation permissions are made readable/executable independently of Secret permissions.
+
+Image resolution checks the exact local repository digest first, pulls only if absent, imports that immutable reference and verifies resolution through CRI on every eligible node. An ID, tag or mismatched digest fails. If the local build/import cannot preserve the digest, stop and review a publication/import solution with the owner; no registry service or mutable fallback is introduced automatically.
+
+CloudFormation now includes the reported raw deletion/conditional-create protections, endpoint multipart actions and budget tags for pipeline/state/scratch. Root mapping remains Ubuntu `/dev/sda1`. Missing `budget_email` explicitly disables email notifications while keeping the budget; the owner must monitor spending separately. Budgets are alerts, not hard spending caps. These definitions have **not** been applied; review drift, IAM/data-path effects, budget tag activation and replacement behavior before any authorized change set.
+
+Review-only commands (after filling private runtime values):
+
+```bash
+make aws-host CONFIG=.local/aws-runtime.yml
+make aws-bootstrap CONFIG=.local/aws-runtime.yml
+make aws-iam-policies CONFIG=.local/aws-runtime.yml
+make aws-secret-requirements CONFIG=.local/aws-runtime.yml
+```
+
+After separate execution approval, on the trusted EC2 checkout, verify existing mounts/runtime and use `make aws-bootstrap CONFIG=.local/aws-runtime.yml SECRET_FILE=.local/aws-secrets.yml APPLY=1` from the root shell. Do not rerun host apply or CloudFormation apply simply to reconcile code. First complete one-hour `make all` and `make serve` smoke, actual scoped IAM/S3 denial, pinned-node images and persistent service checks.
+
+For later authorized backfill, add `backfill.batch_hours` (default example: one hour, maximum 24), `backfill.checkpoint_path` and UTC `backfill.ingest_expires_at` to the private runtime file. The checkpoint binds configuration/range; refreshing ingest expiry alone does not invalidate it. Use explicit scoped temporary ingest environment credentials; metadata-role fallback is disabled. Never paste or log their values.
+
+```bash
+make backfill CONFIG=.local/aws-runtime.yml FROM=2024-01-01-0 TO=2024-01-31-23
+```
+
+Each batch checks writer/ingest/Trino expiry and pending driver Jobs, runs the existing pipeline and checkpoints only successful hours. Spark submissions still enforce TTL/revision checks per stage. On expiry/failure/timeout, stop; refresh scoped sessions, update ingest expiry, perform the existing drain/profile rollout for changed worker Secrets and roll out Trino after its base Secret changes. Reconcile any surviving Jobs before repeating the same command. No STS renewal or assumption that the first session lasts the backfill is built in. Partial failed batches replay through existing pipeline idempotency; do not delete source data/checkpoints to force success.
+
+Private deployment history and the earlier ZIP review bundle are preserved under ignored `.local/`. They are not public release evidence. Local tests do not validate actual image import, IAM/endpoint behavior, host installation, mount/reboot persistence or cloud deployment; these remain explicit owner-authorized AWS-014 checks.
+
 This plan defines the approved scope. Repository code and recorded test/experiment evidence determine implementation status. The private execution ledger preserves completed issue history; it is never transferred or committed.
 
 ## Architecture and fixed defaults

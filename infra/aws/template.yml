@@ -8,7 +8,7 @@ Parameters:
   AmiId:
     Type: String
     AllowedPattern: "ami-[0-9a-f]{17}"
-    Description: Pinned Amazon Linux AMI for the host.
+    Description: Pinned Ubuntu x86_64 AMI; root mapping must match /dev/sda1.
   InstanceType:
     Type: String
     Default: m7i.4xlarge
@@ -24,7 +24,7 @@ Parameters:
     Default: 100
     MinValue: 100
     MaxValue: 100
-    Description: Monthly budget cap in USD.
+    Description: Monthly budget alert threshold, not a spending cap.
   WarningUsd:
     Type: Number
     Default: 75
@@ -33,7 +33,8 @@ Parameters:
     Description: Early absolute-spend warning in USD.
   BudgetEmail:
     Type: String
-    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+    Default: ""
+    AllowedPattern: "^$|^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
     Description: Address that receives the budget warning.
   AdminCidr:
     Type: String
@@ -46,6 +47,7 @@ Parameters:
     Description: Optional EC2 key pair for SSH when AdminCidr is set.
 
 Conditions:
+  HasBudgetEmail: !Not [!Equals [!Ref BudgetEmail, ""]]
   HasAdminCidr: !Not [!Equals [!Ref AdminCidr, ""]]
   HasKeyName: !Not [!Equals [!Ref KeyName, ""]]
 
@@ -91,6 +93,20 @@ Resources:
             Condition:
               Bool:
                 aws:SecureTransport: "false"
+
+          - Sid: DenyRawMutation
+            Effect: Deny
+            Principal: "*"
+            Action: ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+            Resource: !Sub "${PipelineBucket.Arn}/raw/*"
+          - Sid: RequireRawConditionalCreate
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:PutObject"
+            Resource: !Sub "${PipelineBucket.Arn}/raw/*"
+            Condition:
+              StringNotEquals:
+                s3:if-none-match: "*"
 
   PipelineVpc:
     Type: AWS::EC2::VPC
@@ -167,6 +183,8 @@ Resources:
               - "s3:DeleteObject"
               - "s3:ListBucket"
               - "s3:GetBucketLocation"
+              - "s3:AbortMultipartUpload"
+              - "s3:ListMultipartUploadParts"
             Resource:
               - !GetAtt PipelineBucket.Arn
               - !Sub "${PipelineBucket.Arn}/*"
@@ -361,15 +379,19 @@ Resources:
         CostFilters:
           TagKeyValue:
             - "user:gh-ecosystem-role$pipeline"
-      NotificationsWithSubscribers:
-        - Notification:
-            NotificationType: ACTUAL
-            ComparisonOperator: GREATER_THAN
-            Threshold: !Ref WarningUsd
-            ThresholdType: ABSOLUTE_VALUE
-          Subscribers:
-            - SubscriptionType: EMAIL
-              Address: !Ref BudgetEmail
+            - "user:gh-ecosystem-role$state"
+            - "user:gh-ecosystem-role$scratch"
+      NotificationsWithSubscribers: !If
+        - HasBudgetEmail
+        - - Notification:
+              NotificationType: ACTUAL
+              ComparisonOperator: GREATER_THAN
+              Threshold: !Ref WarningUsd
+              ThresholdType: ABSOLUTE_VALUE
+            Subscribers:
+              - SubscriptionType: EMAIL
+                Address: !Ref BudgetEmail
+        - !Ref AWS::NoValue
 
 Outputs:
   InstanceId:

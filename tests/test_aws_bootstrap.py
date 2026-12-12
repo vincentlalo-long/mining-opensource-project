@@ -35,7 +35,7 @@ class BootstrapTests(unittest.TestCase):
              patch.object(boot,'profile_admission_lock',return_value=nullcontext()), \
              patch('gh_ecosystem.deployment.DeploymentTarget.require_active_context'), \
              patch('gh_ecosystem.spark_submit.require_aws_catalog_credentials',return_value='10'), \
-             patch.object(boot,'run',side_effect=execute):
+             patch('gh_ecosystem.aws_hardening.trusted_checkout'), patch('gh_ecosystem.aws_hardening.import_image'), patch.object(boot,'run',side_effect=execute):
             result=boot.apply(c)
         self.assertEqual(result['status'],'bootstrapped')
         self.assertFalse(any('delete' in cmd for cmd in commands))

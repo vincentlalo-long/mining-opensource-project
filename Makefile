@@ -251,3 +251,10 @@ aws-iam-policies: ## render scoped IAM policy/trust documents without AWS access
 
 aws-secret-requirements: ## list required Secret keys and scope annotations; no secret values
 	@$(PY) -m gh_ecosystem.aws_bootstrap --config $(CONFIG) secrets
+
+test-hardening:
+	$(PY) -m unittest discover -s tests -p 'test_aws_hardening.py' -v
+
+.PHONY: test-hardening backfill
+backfill: ## bounded AWS hour batches; resumes verified checkpoint, stops on expired credentials
+	$(PY) -m gh_ecosystem.aws_hardening --config $(CONFIG) --from $(FROM) --to $(TO)

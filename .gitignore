@@ -28,3 +28,7 @@ config/local*.yml
 # Logs
 *.log
 logs/
+
+# Private runtime and owner delivery artifacts
+/.local/
+/aws-bootstrap-review*.zip

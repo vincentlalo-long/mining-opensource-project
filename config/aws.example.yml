@@ -2,7 +2,7 @@
   "storage": {
     "backend": "aws_s3",
     "raw_input": "download",
-    "s3_region": "ap-southeast-1",
+    "s3_region": "ap-southeast-2",
     "s3_path_style_access": false
   },
   "iceberg": {
@@ -37,7 +37,7 @@
   },
   "infra": {
     "account_id": null,
-    "region": "ap-southeast-1",
+    "region": "ap-southeast-2",
     "stack_name": "gh-ecosystem",
     "instance_type": "m7i.4xlarge",
     "operator_arn": null,
