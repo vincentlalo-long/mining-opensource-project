@@ -1,6 +1,12 @@
 import copy
 import json
 import unittest
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import base64
 from unittest.mock import patch
 from pathlib import Path
 from gh_ecosystem import deployment_security as sec
@@ -10,6 +16,58 @@ def config():
             'bootstrap':{'operator_role_arn':'arn:aws:iam::123456789012:role/owner'}}
 
 class SecurityTests(unittest.TestCase):
+    @unittest.skipUnless(os.name=='nt' and shutil.which('powershell.exe'), 'requires actual Windows PowerShell')
+    def test_owner_setup_executes_native_cli_without_function_recursion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);runtime=root/'runtime.json';runtime.write_text(json.dumps(config()))
+            plan=root/'plan';plan.mkdir()
+            for name,value in sec.artifacts(config()).items():(plan/name).write_text(json.dumps(value))
+            fake=root/'fake.py';log=root/'calls.jsonl'
+            fake.write_text('''import json,os,sys
+a=sys.argv[1:]
+with open(os.environ['FAKE_AWS_LOG'],'a') as f:f.write(json.dumps(a)+'\\n')
+def value(flag):return a[a.index(flag)+1]
+result={}
+if a[:2]==['sts','get-caller-identity']:
+ result={'Account':'123456789012','Arn':'arn:aws:sts::123456789012:assumed-role/owner/fixture'}
+elif a[:2]==['ec2','describe-instances']:
+ result={'Reservations':[{'Instances':[{'State':{'Name':'running'},'IamInstanceProfile':{'Arn':'arn:aws:iam::123456789012:instance-profile/fixture'}}]}]}
+elif a[:2]==['iam','get-instance-profile']:
+ result={'InstanceProfile':{'Roles':[{'RoleName':'fixture-host'}]}}
+elif a[:2]==['iam','list-attached-role-policies']:
+ result={'AttachedPolicies':[{'PolicyArn':'arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore'}]}
+elif a[:2]==['iam','get-role-policy']:
+ result={'PolicyDocument':{'Version':'2012-10-17','Statement':[]}}
+elif a[:2]==['iam','get-role']:
+ name=value('--role-name')
+ principal='arn:aws:iam::123456789012:role/'+('gh-ecosystem-trino-base' if name.endswith('-reader') else 'owner')
+ result={'Role':{'AssumeRolePolicyDocument':{'Version':'2012-10-17','Statement':[{'Effect':'Allow','Action':'sts:AssumeRole','Principal':{'AWS':principal}}]}}}
+print(json.dumps(result))
+''')
+            (root/'aws.cmd').write_text('@"'+sys.executable+'" "'+str(fake)+'" %*\n',encoding='ascii')
+            env=dict(os.environ);env['PATH']=str(root)+os.pathsep+env.get('PATH','');env['FAKE_AWS_LOG']=str(log)
+            script=Path(__file__).resolve().parents[1]/'src/gh_ecosystem/setup_deployment_identity.ps1'
+            completed=subprocess.run([shutil.which('powershell.exe'),'-NoProfile','-File',str(script),
+                '-Phase','Setup','-Runtime',str(runtime),'-Plan',str(plan),'-Approve','CREATE_RESTRICTED_IDENTITY'],
+                env=env,capture_output=True,text=True,timeout=45)
+            self.assertEqual(completed.returncode,0,completed.stderr[-2500:])
+            calls=[json.loads(line) for line in log.read_text().splitlines()]
+            self.assertEqual(sum(c[:2]==['sts','get-caller-identity'] for c in calls),1)
+            self.assertEqual(sum(c[:2]==['iam','update-assume-role-policy'] for c in calls),6)
+            self.assertEqual(sum(c[:2]==['ssm','create-document'] for c in calls),1)
+            self.assertTrue(all(c[c.index('--profile')+1]=='gh-owner' for c in calls))
+            self.assertIn('Setup complete',completed.stdout)
+            # Exercise a pre-existing same-named PowerShell function as well.
+            quoted=lambda s:"'"+str(s).replace("'","''")+"'"
+            command="function global:aws { throw 'CLI function collision reached' }; & "+quoted(script)+" -Phase Setup -Runtime "+quoted(runtime)+" -Plan "+quoted(plan)+" -Approve CREATE_RESTRICTED_IDENTITY"
+            encoded=base64.b64encode(command.encode('utf-16-le')).decode('ascii')
+            collision=subprocess.run([shutil.which('powershell.exe'),'-NoProfile','-EncodedCommand',encoded],
+                env=env,capture_output=True,text=True,timeout=45)
+            self.assertEqual(collision.returncode,0,collision.stderr[-2500:])
+            calls=[json.loads(line) for line in log.read_text().splitlines()]
+            self.assertEqual(sum(c[:2]==['sts','get-caller-identity'] for c in calls),2)
+            self.assertEqual(sum(c[:2]==['ssm','create-document'] for c in calls),2)
+
     def test_policy_scopes_command_and_explicitly_limits_polling_action(self):
         a=sec.artifacts(config());p=a['deployment-policy.json']['Statement']
         self.assertEqual(p[0]['Action'],'ssm:SendCommand')
