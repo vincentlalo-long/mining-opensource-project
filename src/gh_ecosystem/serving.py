@@ -8,6 +8,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from gh_ecosystem.deployment import DeploymentTarget, resolve_target
 from gh_ecosystem.ingest import load_config, parse_hour
 from gh_ecosystem.serving_spec import (
     CHART_SPECS,
@@ -18,13 +19,11 @@ from gh_ecosystem.serving_spec import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-NAMESPACE = "gh"
 TRINO_CATALOG = "iceberg"
 TRINO_SCHEMA = "gold"
 TRINO_TABLE = "event_volume_daily"
 
 
-TRINO_HTTP_URL = "http://trino:8080/v1/statement"
 _TRINO_HTTP_SCRIPT = """\
 import json, sys, urllib.request
 sql = sys.stdin.read()
@@ -58,13 +57,12 @@ def run(command, input_text=None):
     return result.stdout.strip()
 
 
-def trino(sql):
+def trino(sql, *, target=None):
     """Execute SQL against Trino HTTP API from deploy/superset without spawning a JVM inside deploy/trino."""
+    target = target or DeploymentTarget()
     return run(
-        [
-            "kubectl", "-n", NAMESPACE, "exec", "-i", "deploy/superset", "--",
-            "python", "-c", _TRINO_HTTP_SCRIPT, TRINO_HTTP_URL,
-        ],
+        target.kubectl("exec", "-i", "deploy/superset", "--", "python", "-c",
+                       _TRINO_HTTP_SCRIPT, f"http://{target.trino_service}:8080/v1/statement", serving=True),
         input_text=sql,
     )
 
@@ -73,17 +71,18 @@ def sql_literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def verify_gold_in_trino(hour=None):
+def verify_gold_in_trino(hour=None, *, target=None):
     """Verify all 8 Spark-written Iceberg Gold tables directly in Trino without DDL or INSERT."""
     where_clause = ""
     if hour is not None:
         event_date = parse_hour(hour).strftime("%Y-%m-%d")
         where_clause = f" WHERE event_date = DATE {sql_literal(event_date)}"
 
+    catalog = target.trino_catalog if target else TRINO_CATALOG
     tables = {}
     for spec in GOLD_TABLES:
         table_name = spec["table_name"]
-        fqn = f"{TRINO_CATALOG}.{TRINO_SCHEMA}.{table_name}"
+        fqn = f"{catalog}.{TRINO_SCHEMA}.{table_name}"
         if spec["has_event_count"]:
             sql = (
                 f"SELECT count(*), coalesce(sum(event_count), 0), count(DISTINCT event_date) "
@@ -94,7 +93,7 @@ def verify_gold_in_trino(hour=None):
             sql = f"SELECT count(*), count(DISTINCT event_date) FROM {fqn}{where_clause}"
             expected_cols = 2
 
-        output = trino(sql)
+        output = trino(sql, target=target) if target else trino(sql)
         lines = [line for line in output.splitlines() if line.strip()]
         if not lines:
             raise RuntimeError(f"Trino verification query returned empty output for {fqn}")
@@ -126,7 +125,7 @@ def verify_gold_in_trino(hour=None):
     }
 
 
-def verify_query_pack_in_trino(query_pack_path=None):
+def verify_query_pack_in_trino(query_pack_path=None, *, target=None):
     """Execute every saved query in k8s/superset/queries.sql against Trino and verify non-empty rows."""
     path = Path(query_pack_path) if query_pack_path is not None else ROOT / QUERY_PACK_PATH
     queries = load_query_pack(path)
@@ -135,7 +134,8 @@ def verify_query_pack_in_trino(query_pack_path=None):
         raise RuntimeError(f"Query pack {path} is missing queries for charts: {missing}")
     counts = {}
     for key, sql in queries.items():
-        output = trino(f"SELECT count(*) FROM (\n{sql}\n) AS _q")
+        query = f"SELECT count(*) FROM (\n{sql}\n) AS _q"
+        output = trino(query, target=target) if target else trino(query)
         lines = [line for line in output.splitlines() if line.strip()]
         if not lines:
             raise RuntimeError(f"Trino query pack check returned empty output for {key}")
@@ -157,16 +157,19 @@ _BOOTSTRAP_LOADER = (
 )
 
 
-def bootstrap_superset(spec=None):
+def bootstrap_superset(spec=None, *, target=None):
     """Stream k8s/superset/bootstrap.py and its declarative spec via stdin into deploy/superset."""
     payload = spec if spec is not None else build_bootstrap_spec()
+    if target and spec is None:
+        payload["database"]["sqlalchemy_uri"] = (
+            f"trino://admin@{target.trino_service}:8080/{target.trino_catalog}/{TRINO_SCHEMA}"
+        )
     script = (ROOT / "k8s/superset/bootstrap.py").read_text(encoding="utf-8")
     envelope = json.dumps({"script": script, "spec": payload})
     output = run(
-        [
-            "kubectl", "-n", NAMESPACE, "exec", "-i", "deploy/superset", "--",
-            "python", "-c", _BOOTSTRAP_LOADER,
-        ],
+        (target or DeploymentTarget()).kubectl(
+            "exec", "-i", "deploy/superset", "--", "python", "-c", _BOOTSTRAP_LOADER, serving=True
+        ),
         envelope,
     )
     marker = "SERVING_BOOTSTRAP_JSON="
@@ -178,11 +181,18 @@ def bootstrap_superset(spec=None):
 
 def serve(config_path, hour=None):
     config_path = Path(config_path)
-    load_config(config_path)
-    trino_result = verify_gold_in_trino(hour=hour)
-    query_pack_result = verify_query_pack_in_trino()
-
-    superset_result = bootstrap_superset()
+    target = resolve_target(load_config(config_path))
+    target.require_active_context()
+    if target.mode == "aws":
+        if target.trino_catalog != TRINO_CATALOG:
+            raise ValueError("The main Superset bootstrap requires the iceberg catalog")
+        trino_result = verify_gold_in_trino(hour=hour, target=target)
+        query_pack_result = verify_query_pack_in_trino(target=target)
+        superset_result = bootstrap_superset(target=target)
+    else:
+        trino_result = verify_gold_in_trino(hour=hour)
+        query_pack_result = verify_query_pack_in_trino()
+        superset_result = bootstrap_superset()
     charts = superset_result.get("charts", {})
     missing_charts = [c["key"] for c in CHART_SPECS if c["key"] not in charts]
     if missing_charts:

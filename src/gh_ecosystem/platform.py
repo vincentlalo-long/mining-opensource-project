@@ -12,9 +12,10 @@ import sys
 import time
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from gh_ecosystem.contracts import validate_contract
+from gh_ecosystem.deployment import DeploymentTarget, resolve_target
 from gh_ecosystem.ingest import load_config
 
 
@@ -99,7 +100,7 @@ def ensure_secret(name, values):
         "type": "Opaque",
         "stringData": values,
     }
-    run(["kubectl", "-n", NAMESPACE, "apply", "-f", "-"],
+    kubectl("apply", "-f", "-",
         input_bytes=(json.dumps(manifest) + "\n").encode())
 
 
@@ -138,8 +139,9 @@ def cluster_exists():
     return result.returncode == 0 and CLUSTER in result.stdout
 
 
-def kubectl(*args, **kwargs):
-    return run(["kubectl", "-n", NAMESPACE, *args], **kwargs)
+def kubectl(*args, namespaced=True, **kwargs):
+    target = DeploymentTarget(kube_context=f"k3d-{CLUSTER}", namespace=NAMESPACE)
+    return run(target.kubectl(*args, namespaced=namespaced), **kwargs)
 
 
 def wait_rollout(name, timeout="240s"):
@@ -156,7 +158,7 @@ def upload_smoke_fixture(hour, config):
         run([sys.executable, "-m", "gh_ecosystem.ingest", "--hour", hour, "--config", str(config)])
     pod = kubectl("get", "pod", "-l", "app=minio", "-o", "jsonpath={.items[0].metadata.name}",
                   capture=True).stdout.strip()
-    run(["kubectl", "-n", NAMESPACE, "cp", str(raw), f"{pod}:/tmp/{hour}.json.gz"])
+    kubectl("cp", str(raw), f"{pod}:/tmp/{hour}.json.gz")
     kubectl("exec", pod, "--", "sh", "-c",
             f'mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" && '
             f'mc cp /tmp/{hour}.json.gz local/raw/{hour}.json.gz')
@@ -228,7 +230,7 @@ def superset_health():
 
 
 def node_status():
-    output = run(["kubectl", "get", "nodes", "-o", "json"], capture=True).stdout
+    output = kubectl("get", "nodes", "-o", "json", namespaced=False, capture=True).stdout
     data = json.loads(output)
     nodes = []
     for item in data["items"]:
@@ -237,7 +239,72 @@ def node_status():
     return nodes
 
 
-def up(config, hour):
+def infrastructure_plan(settings):
+    """Render the isolated AWS infrastructure inputs without applying them."""
+    target = resolve_target(settings)
+    if target.mode != "aws":
+        raise ValueError("The infrastructure plan requires deployment.mode=aws")
+    mounts = settings["deployment"].get("mounts", {})
+    if not isinstance(mounts, dict):
+        raise ValueError("deployment.mounts must be an object")
+    host_paths = {}
+    for volume in ("state", "scratch"):
+        value = mounts.get(volume)
+        if not isinstance(value, str):
+            raise ValueError(f"Missing deployment.mounts.{volume}")
+        path = PurePosixPath(value)
+        if not path.is_absolute() or len(path.parts) < 3 or ".." in path.parts or ":" in value:
+            raise ValueError(f"Invalid deployment.mounts.{volume}")
+        host_paths[volume] = path
+    state, scratch = host_paths.values()
+    if state == scratch or state in scratch.parents or scratch in state.parents:
+        raise ValueError("State and scratch must use distinct, non-overlapping mounts")
+
+    ami_id = settings["deployment"].get("ami_id")
+    if ami_id is not None and (not isinstance(ami_id, str) or not re.fullmatch(r"ami-[0-9a-f]{17}", ami_id)):
+        raise ValueError("deployment.ami_id must be an explicit AMI ID")
+    image_pins = settings["deployment"].get("image_pins")
+    if image_pins is not None and (
+        not isinstance(image_pins, dict)
+        or set(image_pins) != {"spark", "superset", "k3s"}
+        or not all(isinstance(image, str) and re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", image)
+                   for image in image_pins.values())
+    ):
+        raise ValueError("deployment.image_pins must specify Spark, Superset and k3s image digests")
+    cluster = load_config(ROOT / "k8s/aws/k3d-config.yaml")
+    if image_pins:
+        cluster["image"] = image_pins["k3s"]
+    cluster["metadata"] = {"name": target.cluster_name}
+    cluster["volumes"] = [
+        {"volume": f"{path}:/srv/gh/{volume}", "nodeFilters": ["server:*", "agent:*"]}
+        for volume, path in host_paths.items()
+    ]
+    return {
+        "kube_context": target.kube_context,
+        "namespace": target.namespace,
+        "k3d": cluster,
+        "storage_class": load_config(ROOT / "k8s/aws/storage.yaml"),
+        "image_pins": image_pins,
+        "ami_id": ami_id,
+    }
+
+
+def up(config, hour, *, render=False):
+    if not render and Path(config).resolve() == (ROOT / "config/local.yml").resolve():
+        ensure_local_config()
+    settings = load_config(config)
+    if render:
+        print(json.dumps(infrastructure_plan(settings), indent=2))
+        return 0
+    target = resolve_target(settings)
+    if target.mode == "aws":
+        target.require_active_context()
+        plan = infrastructure_plan(settings)
+        if plan["image_pins"] is None or plan["ami_id"] is None:
+            raise ValueError("Set deployment.image_pins and deployment.ami_id before using the AWS profile")
+        print(json.dumps(plan, indent=2))
+        print("Infrastructure plan only. AWS storage and service bootstrap are separate.")
+        return 0
     ensure_local_config()
     if not doctor(config):
         return 1
@@ -248,43 +315,43 @@ def up(config, hour):
     run(["docker", "build", "-t", SUPERSET_IMAGE, "-f", str(ROOT / "k8s/superset/Dockerfile"), str(ROOT / "k8s/superset")])
     run(["k3d", "image", "import", SUPERSET_IMAGE, "-c", CLUSTER])
 
-    run(["kubectl", "apply", "-f", str(ROOT / "k8s/namespace.yaml")])
+    kubectl("apply", "-f", str(ROOT / "k8s/namespace.yaml"), namespaced=False)
     ensure_secret("minio-credentials", {
         "MINIO_ROOT_USER": os.environ.get("MINIO_ROOT_USER", "admin"),
         "MINIO_ROOT_PASSWORD": os.environ.get("MINIO_ROOT_PASSWORD", secrets.token_urlsafe(18)),
     })
-    run(["kubectl", "-n", NAMESPACE, "apply", "-f", str(ROOT / "k8s/minio/minio.yaml")])
+    kubectl("apply", "-f", str(ROOT / "k8s/minio/minio.yaml"))
     wait_rollout("minio")
     kubectl("delete", "job", "minio-init", "--ignore-not-found=true")
-    run(["kubectl", "-n", NAMESPACE, "apply", "-f", str(ROOT / "k8s/minio/init-buckets-job.yaml")])
+    kubectl("apply", "-f", str(ROOT / "k8s/minio/init-buckets-job.yaml"))
     wait_job("minio-init")
 
     ensure_secret("postgres-credentials", {
         "POSTGRES_USER": os.environ.get("POSTGRES_USER", "iceberg"),
         "POSTGRES_PASSWORD": os.environ.get("POSTGRES_PASSWORD", secrets.token_urlsafe(18)),
     })
-    run(["kubectl", "-n", NAMESPACE, "apply", "-f", str(ROOT / "k8s/postgres/postgres.yaml")])
+    kubectl("apply", "-f", str(ROOT / "k8s/postgres/postgres.yaml"))
     wait_rollout("postgres")
     kubectl("delete", "job", "postgres-init", "--ignore-not-found=true")
-    run(["kubectl", "-n", NAMESPACE, "apply", "-f", str(ROOT / "k8s/postgres/init-job.yaml")])
+    kubectl("apply", "-f", str(ROOT / "k8s/postgres/init-job.yaml"))
     wait_job("postgres-init")
 
-    run(["kubectl", "-n", NAMESPACE, "apply", "-f", str(ROOT / "k8s/spark/spark.yaml")])
+    kubectl("apply", "-f", str(ROOT / "k8s/spark/spark.yaml"))
     wait_rollout("spark-master")
     wait_rollout("spark-worker")
-    run(["kubectl", "-n", NAMESPACE, "apply", "-f", str(ROOT / "k8s/trino/trino.yaml")])
+    kubectl("apply", "-f", str(ROOT / "k8s/trino/trino.yaml"))
     wait_rollout("trino", "300s")
     ensure_trino_iceberg_ready()
     ensure_secret("superset-secret", {
         "SUPERSET_SECRET_KEY": os.environ.get("SUPERSET_SECRET_KEY", secrets.token_urlsafe(32)),
         "SUPERSET_ADMIN_PASSWORD": os.environ.get("SUPERSET_ADMIN_PASSWORD", secrets.token_urlsafe(18)),
     })
-    run(["kubectl", "-n", NAMESPACE, "apply", "-f", str(ROOT / "k8s/superset/superset.yaml")])
+    kubectl("apply", "-f", str(ROOT / "k8s/superset/superset.yaml"))
     wait_rollout("superset", "600s")
 
     upload_smoke_fixture(hour, config)
     kubectl("delete", "job", "spark-smoke", "--ignore-not-found=true")
-    run(["kubectl", "-n", NAMESPACE, "apply", "-f", str(ROOT / "k8s/spark/smoke-job.yaml")])
+    kubectl("apply", "-f", str(ROOT / "k8s/spark/smoke-job.yaml"))
     wait_job("spark-smoke", "600s")
     logs = kubectl("logs", "job/spark-smoke", capture=True).stdout
     match = re.search(r"SMOKE_EVENTS=(\d+)", logs)
@@ -322,7 +389,9 @@ def up(config, hour):
     return 0
 
 
-def down(_config):
+def down(config):
+    if resolve_target(load_config(config)).mode == "aws":
+        raise CheckError("AWS teardown is not supported by the local cluster lifecycle")
     if not cluster_exists():
         print(f"cluster {CLUSTER} does not exist")
         return 0
@@ -337,16 +406,17 @@ def main(argv=None):
     subparsers.add_parser("doctor", help="check docker, k3d, kubectl, ports, disk and memory")
     up_parser = subparsers.add_parser("up", help="create the cluster and run the smoke checks")
     up_parser.add_argument("--hour", default=DEFAULT_HOUR)
+    up_parser.add_argument("--render", action="store_true", help="render AWS infrastructure without accessing Kubernetes")
     subparsers.add_parser("down", help="delete the k3d cluster")
     args = parser.parse_args(argv)
     try:
         if args.command == "doctor":
             return 0 if doctor(args.config) else 1
         if args.command == "up":
-            return up(args.config, args.hour)
+            return up(args.config, args.hour, render=args.render)
         if args.command == "down":
             return down(args.config)
-    except CheckError as error:
+    except (CheckError, ValueError, OSError, subprocess.TimeoutExpired) as error:
         print(f"FAIL: {error}")
         return 1
     return 1

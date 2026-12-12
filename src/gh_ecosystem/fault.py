@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from gh_ecosystem import experiments, spark_submit
+from gh_ecosystem.deployment import resolve_target
 from gh_ecosystem.experiments import ExperimentResult, Measurement, resolve_experiments_path
 from gh_ecosystem.ingest import load_config, utc_now
 from gh_ecosystem.platform import NAMESPACE
@@ -474,6 +475,8 @@ def _write_json_atomic(path: Path, payload: dict) -> None:
 def run_fault_experiment(config_path: str | Path, *, poll_interval: float = 2.0) -> dict:
     """Run fault injection + clean Gold idempotency re-run and record EXP-024 evidence."""
     config = load_config(config_path)
+    if resolve_target(config).mode == "aws":
+        raise ValueError("AWS fault execution requires a context-scoped fault harness")
     validate_fault_config(config)
 
     csv_path = resolve_experiments_path(config)

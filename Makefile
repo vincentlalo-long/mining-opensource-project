@@ -27,7 +27,7 @@ define require
 	@[ -e $(1) ] || { printf 'not implemented yet: %s\n' '$(1)'; exit 1; }
 endef
 
-.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-silver test-silver-spark test-gold test-gold-spark test-serving test-pipeline test-experiments test-partition test-partition-spark test-scale test-scale-spark test-fault bronze silver gold serve all exp fault doctor up down
+.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-deployment test-silver test-silver-spark test-gold test-gold-spark test-serving test-pipeline test-experiments test-partition test-partition-spark test-scale test-scale-spark test-fault bronze silver gold serve all exp fault doctor up down
 
 help: ## list targets
 	@printf 'targets (CONFIG=%s):\n' '$(CONFIG)'
@@ -49,7 +49,7 @@ check: ## markdown allowlist, no data files and results header
 	|| printf 'OK: no untracked data files outside data/\n'
 	@$(PY) -m gh_ecosystem.status --check-results
 
-test: test-contracts test-capacity test-ingest test-status test-bronze test-spark-runtime test-silver test-gold test-serving test-pipeline test-experiments test-partition test-scale test-fault ## run all network-free tests
+test: test-contracts test-capacity test-ingest test-status test-bronze test-spark-runtime test-deployment test-silver test-gold test-serving test-pipeline test-experiments test-partition test-scale test-fault ## run all network-free tests
 
 inspect: ## inspect one GH Archive hour and record its schema
 	$(call require,src/gh_ecosystem/inspect.py)
@@ -89,6 +89,9 @@ test-bronze: ## exercise bronze projection, partitioning and payload retention
 test-spark-runtime: ## validate shared Spark/Iceberg runtime settings without a cluster
 	$(PY) -m unittest discover -s tests -p 'test_spark_runtime.py' -v
 	$(PY) -m unittest discover -s tests -p 'test_spark_submit.py' -v
+
+test-deployment: ## verify Kubernetes target guards without accessing a cluster
+	$(PY) -m unittest discover -s tests -p 'test_deployment.py' -v
 
 test-bronze-spark: ## run real Spark/Iceberg regression tests (requires the Spark runtime)
 	BRONZE_SPARK_TEST=1 $(PY) -m unittest discover -s tests -p 'test_bronze.py' -v
@@ -164,7 +167,7 @@ doctor: ## check docker, k3d, kubectl, ports, disk, memory and config parity
 	$(PY) -m gh_ecosystem.platform --config $(CONFIG) doctor
 
 up: ## create k3d and run MinIO/Spark/Trino/Superset smoke checks
-	$(PY) -m gh_ecosystem.platform --config $(CONFIG) up --hour $(SMOKE_HOUR)
+	$(PY) -m gh_ecosystem.platform --config $(CONFIG) up --hour $(SMOKE_HOUR) $(if $(filter 1,$(INFRASTRUCTURE_PLAN)),--render,)
 
 down: ## delete the local k3d cluster
 	$(PY) -m gh_ecosystem.platform --config $(CONFIG) down

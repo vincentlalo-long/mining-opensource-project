@@ -20,7 +20,8 @@ from pathlib import Path
 from gh_ecosystem.bronze import record_evidence as record_bronze_evidence, resolve_path
 from gh_ecosystem.gold.driver import record_gold_evidence
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, MANIFEST_COLUMNS, load_config, read_csv, read_manifest, write_csv
-from gh_ecosystem.platform import CLUSTER, NAMESPACE, ROOT, SPARK_IMAGE
+from gh_ecosystem.deployment import DeploymentTarget, resolve_target
+from gh_ecosystem.platform import CLUSTER, ROOT, SPARK_IMAGE
 from gh_ecosystem.silver.driver import record_silver_evidence
 from gh_ecosystem.spark_runtime import sql_identifier
 
@@ -101,8 +102,8 @@ def run(command, *, capture=False, env=None, input_text=None, check=True):
     return result
 
 
-def kube(*args, **kwargs):
-    return run(["kubectl", "-n", NAMESPACE, *args], **kwargs)
+def kube(*args, target=None, serving=False, **kwargs):
+    return run((target or DeploymentTarget()).kubectl(*args, serving=serving), **kwargs)
 
 
 def host_path(value):
@@ -143,7 +144,7 @@ def memory_mib(value):
     return (size + 1024**2 - 1) // 1024**2
 
 
-def cluster_job(config, name, hour=None, *, job="bronze"):
+def cluster_job(config, name, hour=None, *, job="bronze", target=None):
     spec = job_spec(job)
     memory = memory_mib(config["spark"]["driver_memory"]) + memory_mib(config["spark"]["driver_memory_overhead"])
     args = spark_arguments(config) + [
@@ -164,7 +165,7 @@ def cluster_job(config, name, hour=None, *, job="bronze"):
         (config["iceberg"], "jdbc_password_env", "postgres-credentials", "POSTGRES_PASSWORD"),
     ):
         variables.append({"name": settings[field], "valueFrom": {"secretKeyRef": {"name": secret, "key": key}}})
-    return {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": name, "namespace": NAMESPACE},
+    return {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": name, "namespace": (target or resolve_target(config)).namespace},
             "spec": {"backoffLimit": 0, "activeDeadlineSeconds": config["spark"]["job_timeout_seconds"],
                      "ttlSecondsAfterFinished": 3600,
                      "template": {"spec": {"restartPolicy": "Never", "enableServiceLinks": False,
@@ -200,7 +201,7 @@ def _adapt_container_paths(adapted, job):
     return adapted
 
 
-def cluster_configmap(config, name, hour, owner_uid, *, job="bronze"):
+def cluster_configmap(config, name, hour, owner_uid, *, job="bronze", target=None):
     spec = job_spec(job)
     adapted = _adapt_container_paths(copy.deepcopy(config), job)
     adapted["inspection"]["contract_path"] = "/runtime/contract.json"
@@ -226,7 +227,7 @@ def cluster_configmap(config, name, hour, owner_uid, *, job="bronze"):
         writer.writerows(selected)
         data["manifest.csv"] = stream.getvalue()
     configmap = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {
-                    "name": name + "-input", "namespace": NAMESPACE,
+                    "name": name + "-input", "namespace": (target or resolve_target(config)).namespace,
                     "ownerReferences": [{"apiVersion": "batch/v1", "kind": "Job", "name": name, "uid": owner_uid}]},
                  "data": data,
                  "binaryData": {"package.zip": base64.b64encode(package.getvalue()).decode()}}
@@ -236,27 +237,32 @@ def cluster_configmap(config, name, hour, owner_uid, *, job="bronze"):
 
 
 def cluster_submit(config, hour=None, *, job="bronze"):
+    target = resolve_target(config)
+    target.require_active_context()
+    def submit_kube(*args, **kwargs):
+        return kube(*args, target=target, **kwargs)
+
     spec = job_spec(job)
     name = f"{job}-" + uuid.uuid4().hex[:10]
     # Validate the input bound before creating any Kubernetes resources.
-    inputs = cluster_configmap(config, name, hour, "pending", job=job)
-    kube("create", "-f", "-", input_text=json.dumps(cluster_job(config, name, hour, job=job)))
+    inputs = cluster_configmap(config, name, hour, "pending", job=job, target=target)
+    submit_kube("create", "-f", "-", input_text=json.dumps(cluster_job(config, name, hour, job=job, target=target)))
     try:
-        job_obj = json.loads(kube("get", "job", name, "-o", "json", capture=True).stdout)
+        job_obj = json.loads(submit_kube("get", "job", name, "-o", "json", capture=True).stdout)
         inputs["metadata"]["ownerReferences"][0]["uid"] = job_obj["metadata"]["uid"]
         # Unique names and create avoid kubectl's last-applied annotation size limit.
-        kube("create", "-f", "-", input_text=json.dumps(inputs))
+        submit_kube("create", "-f", "-", input_text=json.dumps(inputs))
     except Exception:
-        kube("delete", "job", name, "--ignore-not-found=true", check=False)
+        submit_kube("delete", "job", name, "--ignore-not-found=true", check=False)
         raise
     deadline = time.monotonic() + config["spark"]["job_timeout_seconds"]
     while time.monotonic() < deadline:
-        status = json.loads(kube("get", "job", name, "-o", "json", capture=True).stdout).get("status", {})
+        status = json.loads(submit_kube("get", "job", name, "-o", "json", capture=True).stdout).get("status", {})
         if status.get("succeeded") or status.get("failed"):
-            logs = kube("logs", "job/" + name, capture=True).stdout
+            logs = submit_kube("logs", "job/" + name, capture=True).stdout
             print(logs, end="", flush=True)
             if status.get("failed"):
-                raise RuntimeError(f"Spark driver Job {name} failed; inspect kubectl logs job/{name} -n {NAMESPACE}")
+                raise RuntimeError(f"Spark driver Job {name} failed; inspect kubectl logs job/{name} -n {target.namespace}")
             result = parse_result(logs, marker=spec["marker"])
             result["driver_job"] = name
             return result
@@ -326,18 +332,25 @@ def docker_submit(config, config_path, hour, env, credential_names, *, job="bron
 
 
 def _trino_table_name(config, table):
-    catalog = sql_identifier(config.get("bronze", {}).get("trino_catalog", "iceberg"))
+    catalog = sql_identifier(resolve_target(config).trino_catalog)
     # Trino uses double quotes for identifiers, Spark uses backticks.
     return (catalog + "." + ".".join(sql_identifier(p) for p in table.split(".")[-2:])).replace("`", '"')
 
 
 def trino_query(config, query):
-    if shutil.which("kubectl") and kube("get", "deployment", "trino", capture=True, check=False).returncode == 0:
-        output = kube("exec", "deploy/trino", "--", "trino", "--output-format", "CSV_UNQUOTED", "--execute", query, capture=True).stdout.strip()
+    target = resolve_target(config)
+    target.require_active_context()
+    resource = f"deploy/{target.trino_deployment}"
+    if shutil.which("kubectl") and kube("get", resource, target=target, serving=True,
+                                       capture=True, check=False).returncode == 0:
+        output = kube("exec", resource, "--", "trino", "--output-format", "CSV_UNQUOTED", "--execute", query,
+                      target=target, serving=True, capture=True).stdout.strip()
         lines = [line for line in output.splitlines() if line.strip()]
         if not lines:
             raise ValueError("Trino returned empty output")
         return [row for row in csv.reader(lines)]
+    if target.mode == "aws":
+        raise ValueError("Configured Trino deployment is unavailable in the selected context")
     trino_url = config["bronze"]["trino_url"]
     request = urllib.request.Request(trino_url.rstrip("/") + "/v1/statement",
                                      data=query.encode(), headers={"X-Trino-User": "gh-spark-check"}, method="POST")
@@ -474,6 +487,9 @@ def main(argv=None):
     if args.hour and not spec["supports_hour"]:
         raise ValueError(f"--hour is not supported for {args.job}; {args.job} always rebuilds globally")
     config = load_config(args.config)
+    target = resolve_target(config)
+    if target.mode == "aws" and config["spark"]["master"].startswith("local"):
+        raise ValueError("AWS deployment requires Spark Standalone")
     section = spec["evidence_section"]
     if section not in config or not config[section].get("evidence_path"):
         raise ValueError(

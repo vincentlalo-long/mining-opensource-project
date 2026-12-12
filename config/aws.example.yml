@@ -1,0 +1,18 @@
+{
+  "deployment": {
+    "mode": "aws",
+    "cluster_name": "gh-aws",
+    "kube_context": "k3d-gh-aws",
+    "namespace": "gh",
+    "trino_namespace": "gh",
+    "trino_service": "trino",
+    "trino_deployment": "trino",
+    "trino_catalog": "iceberg",
+    "image_pins": null,
+    "ami_id": null,
+    "mounts": {
+      "state": "/mnt/gh-state",
+      "scratch": "/mnt/gh-scratch"
+    }
+  }
+}

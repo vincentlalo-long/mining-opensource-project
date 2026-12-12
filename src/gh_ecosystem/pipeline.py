@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from gh_ecosystem import spark_submit
+from gh_ecosystem.deployment import resolve_target
 from gh_ecosystem.ingest import (
     EXPERIMENT_COLUMNS, INGEST_ERRORS, MANIFEST_COLUMNS, _manifest_writer, acquire_sample, load_config,
     parse_hour, read_csv, utc_now, write_csv,
@@ -52,7 +53,9 @@ def ingest_range(config, hours):
 
 
 def kubectl(config, *arguments, cwd=spark_submit.ROOT, check=True):
-    result = subprocess.run(["kubectl", "-n", spark_submit.NAMESPACE, *arguments], cwd=cwd,
+    target = resolve_target(config)
+    target.require_active_context()
+    result = subprocess.run(target.kubectl(*arguments), cwd=cwd,
                             capture_output=True, timeout=config["spark"]["job_timeout_seconds"])
     if check and result.returncode:
         detail = (result.stderr or result.stdout).decode(errors="replace").strip()
@@ -226,6 +229,10 @@ def main(argv=None):
         parser.error(str(error))
     try:
         config = load_config(args.config)
+        target = resolve_target(config)
+        target.require_active_context()
+        if target.mode == "aws":
+            raise ValueError("AWS pipeline requires immutable raw staging support")
         config["storage"]["raw_dir"] = str(spark_submit.host_path(config["storage"]["raw_dir"]))
         for key in ("manifest_path", "experiments_path"):
             config["inspection"][key] = str(spark_submit.host_path(config["inspection"][key]))
