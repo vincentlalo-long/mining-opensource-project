@@ -34,5 +34,18 @@
       "state": "/mnt/gh-state",
       "scratch": "/mnt/gh-scratch"
     }
+  },
+  "infra": {
+    "account_id": null,
+    "region": "ap-southeast-1",
+    "stack_name": "gh-ecosystem",
+    "instance_type": "m7i.4xlarge",
+    "operator_arn": null,
+    "instance_id": null,
+    "bucket_name": null,
+    "budget_email": null,
+    "admin_cidr": null,
+    "budget_usd": 100,
+    "warning_usd": 75
   }
 }

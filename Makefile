@@ -27,7 +27,7 @@ define require
 	@[ -e $(1) ] || { printf 'not implemented yet: %s\n' '$(1)'; exit 1; }
 endef
 
-.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-deployment test-silver test-silver-spark test-gold test-gold-spark test-serving test-pipeline test-pipeline-spark test-raw-store test-experiments test-partition test-partition-spark test-scale test-scale-spark test-fault bronze silver gold serve all exp fault doctor up down spark-profile
+.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-deployment test-silver test-silver-spark test-gold test-gold-spark test-serving test-pipeline test-pipeline-spark test-aws-platform test-raw-store test-experiments test-partition test-partition-spark test-scale test-scale-spark test-fault bronze silver gold serve all exp fault doctor up down aws-preflight aws-plan aws-apply aws-start aws-stop aws-cleanup spark-profile
 
 help: ## list targets
 	@printf 'targets (CONFIG=%s):\n' '$(CONFIG)'
@@ -49,7 +49,7 @@ check: ## markdown allowlist, no data files and results header
 	|| printf 'OK: no untracked data files outside data/\n'
 	@$(PY) -m gh_ecosystem.status --check-results
 
-test: test-contracts test-capacity test-ingest test-status test-bronze test-spark-runtime test-deployment test-silver test-gold test-serving test-pipeline test-raw-store test-experiments test-partition test-scale test-fault ## run all network-free tests
+test: test-contracts test-capacity test-ingest test-status test-bronze test-spark-runtime test-deployment test-silver test-gold test-serving test-pipeline test-aws-platform test-raw-store test-experiments test-partition test-scale test-fault ## run all network-free tests
 
 inspect: ## inspect one GH Archive hour and record its schema
 	$(call require,src/gh_ecosystem/inspect.py)
@@ -119,6 +119,9 @@ test-pipeline: ## exercise the range pipeline without downloading data or starti
 test-pipeline-spark: ## run real Spark/Iceberg cold-warm pipeline profile parity
 	PIPELINE_SPARK_TEST=1 $(PY) -m unittest discover -s tests -p 'test_pipeline_profile_spark.py' -v
 
+test-aws-platform: ## exercise the single-EC2 AWS lifecycle wrapper with a fake AWS CLI
+	$(PY) -m unittest discover -s tests -p 'test_aws_platform.py' -v
+
 test-raw-store: ## verify immutable raw staging against a mocked object store
 	$(PY) -m unittest discover -s tests -p 'test_raw_store.py' -v
 
@@ -180,3 +183,21 @@ up: ## create k3d and run MinIO/Spark/Trino/Superset smoke checks
 
 down: ## delete the local k3d cluster
 	$(PY) -m gh_ecosystem.platform --config $(CONFIG) down
+
+aws-preflight: ## validate the pinned AWS account, identity, region and template
+	$(PY) -m gh_ecosystem.aws_platform --config $(CONFIG) preflight
+
+aws-plan: ## create a CloudFormation review change set without applying it
+	$(PY) -m gh_ecosystem.aws_platform --config $(CONFIG) plan
+
+aws-apply: ## execute a reviewed change set; requires CHANGE_SET=<stack>-review
+	$(PY) -m gh_ecosystem.aws_platform --config $(CONFIG) apply --change-set $(CHANGE_SET)
+
+aws-start: ## start the pinned AWS instance without replacing it
+	$(PY) -m gh_ecosystem.aws_platform --config $(CONFIG) start
+
+aws-stop: ## stop the pinned AWS instance and retain state
+	$(PY) -m gh_ecosystem.aws_platform --config $(CONFIG) stop
+
+aws-cleanup: ## dry-run a scoped cleanup; APPLY=1 STACK=<name> deletes only that stack
+	$(PY) -m gh_ecosystem.aws_platform --config $(CONFIG) cleanup $(if $(filter 1,$(APPLY)),--apply --confirm-stack $(STACK),)

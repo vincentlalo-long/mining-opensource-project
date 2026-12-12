@@ -1,0 +1,408 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Single EC2 host for the GH Archive pipeline. One instance, gp3 state and
+  scratch volumes, a private S3 bucket, an S3 gateway endpoint and a monthly
+  budget warning. No managed compute, NAT gateway or load balancer.
+
+Parameters:
+  AmiId:
+    Type: String
+    AllowedPattern: "ami-[0-9a-f]{17}"
+    Description: Pinned Amazon Linux AMI for the host.
+  InstanceType:
+    Type: String
+    Default: m7i.4xlarge
+    AllowedValues:
+      - m7i.4xlarge
+    Description: The only admitted host size.
+  BucketName:
+    Type: String
+    AllowedPattern: "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
+    Description: Non-public bucket for immutable raw and curated data.
+  BudgetUsd:
+    Type: Number
+    Default: 100
+    MinValue: 100
+    MaxValue: 100
+    Description: Monthly budget cap in USD.
+  WarningUsd:
+    Type: Number
+    Default: 75
+    MinValue: 75
+    MaxValue: 75
+    Description: Early absolute-spend warning in USD.
+  BudgetEmail:
+    Type: String
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+    Description: Address that receives the budget warning.
+  AdminCidr:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$"
+    Description: Optional operator CIDR for SSH and the k3s API.
+  KeyName:
+    Type: String
+    Default: ""
+    Description: Optional EC2 key pair for SSH when AdminCidr is set.
+
+Conditions:
+  HasAdminCidr: !Not [!Equals [!Ref AdminCidr, ""]]
+  HasKeyName: !Not [!Equals [!Ref KeyName, ""]]
+
+Resources:
+  PipelineBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref BucketName
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      Tags:
+        - Key: gh-ecosystem-role
+          Value: pipeline
+
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref PipelineBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt PipelineBucket.Arn
+              - !Sub "${PipelineBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  PipelineVpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.60.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: gh-ecosystem-role
+          Value: pipeline
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref PipelineVpc
+      CidrBlock: 10.60.1.0/24
+      MapPublicIpOnLaunch: true
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags:
+        - Key: gh-ecosystem-role
+          Value: pipeline
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: gh-ecosystem-role
+          Value: pipeline
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref PipelineVpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref PipelineVpc
+      Tags:
+        - Key: gh-ecosystem-role
+          Value: pipeline
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  SubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref PipelineVpc
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+      VpcEndpointType: Gateway
+      RouteTableIds:
+        - !Ref PublicRouteTable
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action:
+              - "s3:GetObject"
+              - "s3:PutObject"
+              - "s3:DeleteObject"
+              - "s3:ListBucket"
+              - "s3:GetBucketLocation"
+            Resource:
+              - !GetAtt PipelineBucket.Arn
+              - !Sub "${PipelineBucket.Arn}/*"
+
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Pipeline host with no inbound access unless an operator CIDR is supplied.
+      VpcId: !Ref PipelineVpc
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS for images, packages and AWS APIs.
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: HTTP package mirrors.
+        - IpProtocol: udp
+          FromPort: 53
+          ToPort: 53
+          CidrIp: 10.60.0.0/16
+          Description: VPC DNS resolution.
+        - IpProtocol: tcp
+          FromPort: 53
+          ToPort: 53
+          CidrIp: 10.60.0.0/16
+          Description: VPC DNS over TCP fallback.
+        - IpProtocol: udp
+          FromPort: 123
+          ToPort: 123
+          CidrIp: 0.0.0.0/0
+          Description: NTP for clock-sensitive archive and token checks.
+      Tags:
+        - Key: gh-ecosystem-role
+          Value: pipeline
+
+  AdminSshIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasAdminCidr
+    Properties:
+      GroupId: !Ref SecurityGroup
+      IpProtocol: tcp
+      FromPort: 22
+      ToPort: 22
+      CidrIp: !Ref AdminCidr
+
+  AdminApiIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasAdminCidr
+    Properties:
+      GroupId: !Ref SecurityGroup
+      IpProtocol: tcp
+      FromPort: 6443
+      ToPort: 6443
+      CidrIp: !Ref AdminCidr
+
+  PipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: bucket-access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                  - s3:AbortMultipartUpload
+                  - s3:ListMultipartUploadParts
+                Resource:
+                  - !GetAtt PipelineBucket.Arn
+                  - !Sub "${PipelineBucket.Arn}/*"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Tags:
+        - Key: gh-ecosystem-role
+          Value: pipeline
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref PipelineRole
+
+  PipelineInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      KeyName: !If [HasKeyName, !Ref KeyName, !Ref "AWS::NoValue"]
+      SubnetId: !Ref PublicSubnet
+      IamInstanceProfile: !Ref InstanceProfile
+      SecurityGroupIds:
+        - !Ref SecurityGroup
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 40
+            Encrypted: true
+            DeleteOnTermination: true
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      Tags:
+        - Key: gh-ecosystem-role
+          Value: pipeline
+        - Key: Name
+          Value: !Ref AWS::StackName
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          swapoff -a || true
+          mkdir -p /mnt/gh-state /mnt/gh-scratch
+
+          device_for_size() {
+            local want="$1"
+            lsblk -bndo NAME,SIZE,TYPE | awk -v want="$want" \
+              '$3 == "disk" && $2 >= want * 0.95 && $2 <= want * 1.05 { print "/dev/" $1; exit }'
+          }
+
+          mount_volume() {
+            local gib="$1" target="$2" device="" uuid=""
+            for _ in $(seq 1 90); do
+              device="$(device_for_size "$((gib * 1024 * 1024 * 1024))")"
+              [ -n "$device" ] && break
+              sleep 2
+            done
+            if [ -z "$device" ]; then
+              echo "Volume for $target was not attached" >&2
+              exit 1
+            fi
+            if ! blkid "$device" >/dev/null 2>&1; then
+              mkfs.ext4 -F "$device"
+            fi
+            uuid="$(blkid -s UUID -o value "$device")"
+            if ! grep -q "$uuid" /etc/fstab; then
+              echo "UUID=$uuid $target ext4 defaults,nofail 0 2" >> /etc/fstab
+            fi
+            mount "$target"
+          }
+
+          mount_volume 20 /mnt/gh-state
+          mount_volume 240 /mnt/gh-scratch
+          chmod 0750 /mnt/gh-state /mnt/gh-scratch
+
+  StateVolume:
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AvailabilityZone: !GetAtt PipelineInstance.AvailabilityZone
+      Size: 20
+      VolumeType: gp3
+      Encrypted: true
+      Tags:
+        - Key: gh-ecosystem-role
+          Value: state
+
+  StateAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    Properties:
+      InstanceId: !Ref PipelineInstance
+      VolumeId: !Ref StateVolume
+      Device: /dev/sdf
+
+  ScratchVolume:
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Delete
+    Properties:
+      AvailabilityZone: !GetAtt PipelineInstance.AvailabilityZone
+      Size: 240
+      VolumeType: gp3
+      Encrypted: true
+      Tags:
+        - Key: gh-ecosystem-role
+          Value: scratch
+
+  ScratchAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    Properties:
+      InstanceId: !Ref PipelineInstance
+      VolumeId: !Ref ScratchVolume
+      Device: /dev/sdg
+
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub "${AWS::StackName}-monthly"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref BudgetUsd
+          Unit: USD
+        CostFilters:
+          TagKeyValue:
+            - "user:gh-ecosystem-role$pipeline"
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: !Ref WarningUsd
+            ThresholdType: ABSOLUTE_VALUE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetEmail
+
+Outputs:
+  InstanceId:
+    Description: The single pipeline host.
+    Value: !Ref PipelineInstance
+  InstancePublicIp:
+    Description: Public address of the pipeline host.
+    Value: !GetAtt PipelineInstance.PublicIp
+  BucketName:
+    Description: Retained data bucket.
+    Value: !Ref PipelineBucket
+  StateVolumeId:
+    Description: Retained state volume.
+    Value: !Ref StateVolume
+  ScratchVolumeId:
+    Description: Scratch volume replaced with the stack.
+    Value: !Ref ScratchVolume
