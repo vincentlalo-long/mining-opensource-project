@@ -162,6 +162,48 @@ class WorkerProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "advertised heap"):
             spark_submit.validate_worker_deployment(spark, worker)
 
+    def test_rendered_worker_uses_the_selected_scope_secret(self):
+        settings = platform.load_config(platform.ROOT / "config/aws.example.yml")
+        for scope, namespace in (("main", "gh"), ("demo", "gh-demo")):
+            with self.subTest(scope=scope):
+                settings["deployment"].update(warehouse_scope=scope, namespace=namespace)
+                _, _, worker = platform.worker_profile_plan(settings)
+                entries = {var["name"]: var for var in worker["spec"]["template"]["spec"]["containers"][0]["env"]}
+                self.assertEqual(entries["AWS_SESSION_TOKEN"]["valueFrom"]["secretKeyRef"],
+                                 {"name": f"gh-{scope}-s3-writer", "key": "AWS_SESSION_TOKEN"})
+                self.assertEqual(entries["AWS_EC2_METADATA_DISABLED"]["value"], "true")
+
+    def test_worker_admission_rejects_other_warehouse_credentials(self):
+        settings = platform.load_config(platform.ROOT / "config/aws.example.yml")
+        _, profile, worker = platform.worker_profile_plan(settings)
+        settings["spark"].update(profile.spark_settings())
+        worker["metadata"]["generation"] = 1
+        worker["status"] = {"replicas": 2, "observedGeneration": 1, "updatedReplicas": 2, "readyReplicas": 2}
+        spark_submit.validate_worker_deployment(settings, worker)
+        environment = worker["spec"]["template"]["spec"]["containers"][0]["env"]
+        token = next(var for var in environment if var["name"] == "AWS_SESSION_TOKEN")
+        token["valueFrom"]["secretKeyRef"]["name"] = "gh-demo-s3-writer"
+        with self.assertRaisesRegex(ValueError, "credentials do not match"):
+            spark_submit.validate_worker_deployment(settings, worker)
+
+    def test_worker_admission_rejects_credentials_rotated_since_rollout(self):
+        settings = platform.load_config(platform.ROOT / "config/aws.example.yml")
+        _, profile, worker = platform.worker_profile_plan(settings)
+        settings["spark"].update(profile.spark_settings())
+        worker["metadata"]["generation"] = 1
+        worker["status"] = {"replicas": 2, "observedGeneration": 1, "updatedReplicas": 2, "readyReplicas": 2}
+        annotations = worker["spec"]["template"]["metadata"]["annotations"]
+        annotations["gh-ecosystem/s3-secret-version"] = "123"
+        spark_submit.validate_worker_deployment(settings, worker, secret_version="123")
+        with self.assertRaisesRegex(ValueError, "roll out"):
+            spark_submit.validate_worker_deployment(settings, worker, secret_version="124")
+        target = deployment.resolve_target(settings)
+        with patch.object(spark_submit, "require_aws_catalog_credentials", return_value="124"), \
+                patch.object(spark_submit, "kube", return_value=SimpleNamespace(stdout=json.dumps(worker))) as kube:
+            with self.assertRaisesRegex(ValueError, "roll out"):
+                spark_submit._run_cluster_job(settings, target, None, "bronze")
+        kube.assert_called_once_with("get", "deployment/spark-worker", "-o", "json", target=target, capture=True)
+
     def test_local_apply_is_rejected_before_contacting_cluster(self):
         from contextlib import ExitStack
         settings = platform.load_config(platform.ROOT / "config/aws.example.yml")

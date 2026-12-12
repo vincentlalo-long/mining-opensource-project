@@ -1,0 +1,64 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gh-aws-postgres-init
+data:
+  init-catalogs.sql: |
+    \set ON_ERROR_STOP on
+    \getenv main_writer_password GH_MAIN_JDBC_WRITER_PASSWORD
+    \getenv main_reader_password GH_MAIN_JDBC_READER_PASSWORD
+    \getenv demo_writer_password GH_DEMO_JDBC_WRITER_PASSWORD
+    \getenv demo_reader_password GH_DEMO_JDBC_READER_PASSWORD
+    SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', name, password)
+    FROM (VALUES
+      ('gh_main_writer', :'main_writer_password'),
+      ('gh_main_reader', :'main_reader_password'),
+      ('gh_demo_writer', :'demo_writer_password'),
+      ('gh_demo_reader', :'demo_reader_password')
+    ) AS roles(name, password)
+    WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = roles.name)
+    \gexec
+
+    SELECT 'CREATE DATABASE gh_main_catalog OWNER gh_main_writer'
+    WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'gh_main_catalog')
+    \gexec
+    REVOKE CONNECT, TEMPORARY ON DATABASE gh_main_catalog FROM PUBLIC;
+    GRANT CONNECT ON DATABASE gh_main_catalog TO gh_main_reader;
+    \connect gh_main_catalog
+    SET ROLE gh_main_writer;
+    \ir catalog-schema.sql
+    RESET ROLE;
+    GRANT USAGE ON SCHEMA public TO gh_main_reader;
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO gh_main_reader;
+    ALTER DEFAULT PRIVILEGES FOR ROLE gh_main_writer IN SCHEMA public
+      GRANT SELECT ON TABLES TO gh_main_reader;
+
+    SELECT 'CREATE DATABASE gh_demo_catalog OWNER gh_demo_writer'
+    WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'gh_demo_catalog')
+    \gexec
+    REVOKE CONNECT, TEMPORARY ON DATABASE gh_demo_catalog FROM PUBLIC;
+    GRANT CONNECT ON DATABASE gh_demo_catalog TO gh_demo_reader;
+    \connect gh_demo_catalog
+    SET ROLE gh_demo_writer;
+    \ir catalog-schema.sql
+    RESET ROLE;
+    GRANT USAGE ON SCHEMA public TO gh_demo_reader;
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO gh_demo_reader;
+    ALTER DEFAULT PRIVILEGES FOR ROLE gh_demo_writer IN SCHEMA public
+      GRANT SELECT ON TABLES TO gh_demo_reader;
+  catalog-schema.sql: |
+    CREATE TABLE IF NOT EXISTS public.iceberg_tables (
+      catalog_name varchar(255),
+      table_namespace varchar(255),
+      table_name varchar(255),
+      metadata_location varchar(1000),
+      previous_metadata_location varchar(1000),
+      PRIMARY KEY (catalog_name, table_namespace, table_name)
+    );
+    CREATE TABLE IF NOT EXISTS public.iceberg_namespace_properties (
+      catalog_name varchar(255),
+      namespace varchar(255),
+      property_key varchar(255),
+      property_value varchar(1000),
+      PRIMARY KEY (catalog_name, namespace, property_key)
+    );

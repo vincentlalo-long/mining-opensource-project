@@ -8,10 +8,47 @@ import zipfile
 from pathlib import Path
 
 
+AWS_SESSION_ENV = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
+
+
 def sql_identifier(value):
     if not re.fullmatch(r"[a-z][a-z0-9_]*", value):
         raise ValueError(f"Invalid SQL identifier: {value!r}")
     return f"`{value}`"
+
+
+def aws_warehouse_scope(config):
+    scope = config.get("deployment", {}).get("warehouse_scope")
+    if scope not in ("main", "demo"):
+        raise ValueError("deployment.warehouse_scope must be main or demo")
+    return scope
+
+
+def aws_s3_pod_environment(config):
+    secret = f"gh-{aws_warehouse_scope(config)}-s3-writer"
+    return [
+        {"name": name, "valueFrom": {"secretKeyRef": {"name": secret, "key": name}}}
+        for name in AWS_SESSION_ENV
+    ] + [{"name": "AWS_EC2_METADATA_DISABLED", "value": "true"}]
+
+
+def iceberg_warehouse(config):
+    warehouse = config["iceberg"]["warehouse"]
+    deployment = config.get("deployment", {})
+    if deployment.get("mode") != "aws":
+        return warehouse
+
+    scope = aws_warehouse_scope(config)
+    if not isinstance(warehouse, str):
+        raise ValueError("iceberg.warehouse must be an explicit scoped S3 URI")
+    match = re.fullmatch(
+        r"s3://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?/([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)",
+        warehouse,
+    )
+    scopes = [segment for segment in match[1].split("/") if segment in ("main", "demo")] if match else []
+    if scopes != [scope]:
+        raise ValueError("iceberg.warehouse must use the configured main or demo S3 prefix")
+    return warehouse
 
 
 def spark_settings(config, environ=None):
@@ -26,8 +63,8 @@ def spark_settings(config, environ=None):
             raise ValueError(f"Missing credential environment variable: {key}")
         return value
 
-    access = credential(storage, "s3_access_key_env")
-    secret = credential(storage, "s3_secret_key_env")
+    aws = config.get("deployment", {}).get("mode") == "aws"
+    endpoint = storage.get("s3_endpoint") if aws else storage["s3_endpoint"]
     user = credential(catalog, "jdbc_user_env")
     password = credential(catalog, "jdbc_password_env")
     prefix = "spark.sql.catalog." + catalog["catalog_name"]
@@ -44,25 +81,39 @@ def spark_settings(config, environ=None):
         prefix + ".jdbc.password": password,
         # Trino's existing JDBC tables use the original (V0) catalog schema.
         prefix + ".jdbc.schema-version": "V0",
-        prefix + ".warehouse": catalog["warehouse"],
+        prefix + ".warehouse": iceberg_warehouse(config),
         prefix + ".io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
-        prefix + ".s3.endpoint": storage["s3_endpoint"],
         prefix + ".client.region": storage["s3_region"],
         prefix + ".s3.path-style-access": str(storage["s3_path_style_access"]).lower(),
-        prefix + ".s3.access-key-id": access,
-        prefix + ".s3.secret-access-key": secret,
-        "spark.hadoop.fs.s3a.endpoint": storage["s3_endpoint"],
         "spark.hadoop.fs.s3a.endpoint.region": storage["s3_region"],
         "spark.hadoop.fs.s3a.path.style.access": str(storage["s3_path_style_access"]).lower(),
-        "spark.hadoop.fs.s3a.connection.ssl.enabled": str(storage["s3_endpoint"].startswith("https:")).lower(),
-        "spark.hadoop.fs.s3a.aws.credentials.provider": "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
-        "spark.hadoop.fs.s3a.access.key": access,
-        "spark.hadoop.fs.s3a.secret.key": secret,
+        "spark.hadoop.fs.s3a.connection.ssl.enabled": str(endpoint is None or endpoint.startswith("https:")).lower(),
     }
+    if endpoint is not None:
+        settings[prefix + ".s3.endpoint"] = endpoint
+        settings["spark.hadoop.fs.s3a.endpoint"] = endpoint
+    if aws:
+        for name in AWS_SESSION_ENV:
+            if not environ.get(name):
+                raise ValueError(f"Missing credential environment variable: {name}")
+        settings[prefix + ".client.credentials-provider"] = (
+            "software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider"
+        )
+        settings["spark.hadoop.fs.s3a.aws.credentials.provider"] = "com.amazonaws.auth.EnvironmentVariableCredentialsProvider"
+    else:
+        access = credential(storage, "s3_access_key_env")
+        secret = credential(storage, "s3_secret_key_env")
+        settings.update({
+            prefix + ".s3.access-key-id": access,
+            prefix + ".s3.secret-access-key": secret,
+            "spark.hadoop.fs.s3a.aws.credentials.provider": "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
+            "spark.hadoop.fs.s3a.access.key": access,
+            "spark.hadoop.fs.s3a.secret.key": secret,
+        })
     if config["spark"]["session_timezone"] != "UTC":
         raise ValueError("Spark requires spark.session_timezone=UTC")
     if config["spark"]["master"].startswith("spark://"):
-        if config.get("deployment", {}).get("mode") == "aws":
+        if aws:
             settings["spark.dynamicAllocation.enabled"] = "false"
         settings["spark.cores.max"] = str(config["spark"]["executor_cores"] * config["spark"]["executor_instances"])
     return settings

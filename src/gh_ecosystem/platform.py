@@ -15,8 +15,12 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from gh_ecosystem.contracts import validate_contract
-from gh_ecosystem.deployment import DeploymentTarget, profile_admission_lock, resolve_profile, resolve_target
+from gh_ecosystem.deployment import (
+    S3_SECRET_VERSION_ANNOTATION, DeploymentTarget, aws_s3_secret_state, profile_admission_lock,
+    resolve_profile, resolve_target,
+)
 from gh_ecosystem.ingest import load_config
+from gh_ecosystem.spark_runtime import aws_s3_pod_environment
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -464,6 +468,7 @@ def worker_profile_plan(settings, name=None, workers=None):
     container = worker["spec"]["template"]["spec"]["containers"][0]
     pins = settings["deployment"].get("image_pins") or {}
     container["image"] = pins.get("spark", SPARK_IMAGE)
+    container["env"].extend(aws_s3_pod_environment(settings))
     container["args"] = [spark["master"], "--webui-port", "8081", "--cores", str(profile.cores),
                          "--memory", f"{profile.heap_gib}g"]
     limits = {"cpu": str(profile.cores), "memory": f"{profile.memory_gib}Gi"}
@@ -525,6 +530,8 @@ def switch_profile(config, name=None, workers=None, *, apply=False):
             raise CheckError("Refusing to replace a worker deployment outside the managed AWS profile")
         if pods or any(item.get("spec", {}).get("replicas", 0) for item in deployments):
             raise CheckError("Drain all old Spark workers before applying a new profile")
+        _, secret_version = aws_s3_secret_state(settings, target)
+        worker["spec"]["template"]["metadata"]["annotations"][S3_SECRET_VERSION_ANNOTATION] = secret_version
         run(target.kubectl("--request-timeout=10s", "apply", "-f", "-"),
             input_bytes=json.dumps(worker).encode())
         run(target.kubectl("rollout", "status", "deployment/spark-worker", "--timeout=180s"))

@@ -13,7 +13,7 @@ from gh_ecosystem.bronze import bronze_schema, resolve_path
 from gh_ecosystem.contracts import utc_timestamp
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, load_config, read_csv, utc_now, write_csv
 from gh_ecosystem.silver.events import extract_typed_event
-from gh_ecosystem.spark_runtime import create_spark, distribute_package, sql_identifier
+from gh_ecosystem.spark_runtime import create_spark, distribute_package, iceberg_warehouse, sql_identifier
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -94,15 +94,17 @@ def typed_event_schema(table, common_schema):
 
 
 def _location_clause(config, zone, entity):
-    """Return an Iceberg LOCATION clause pointing to the zone bucket when using S3 warehouse."""
-    warehouse = config["iceberg"]["warehouse"]
+    """Keep local zone buckets and cloud curated tables in their configured locations."""
+    warehouse = iceberg_warehouse(config)
     if not warehouse.startswith("s3://"):
         return ""
+    sql_identifier(entity)
+    if config.get("deployment", {}).get("mode") == "aws":
+        sql_identifier(zone)
+        return f" LOCATION '{warehouse}/{zone}/{entity}'"
     bucket = config["storage"]["buckets"][zone]
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", bucket):
         raise ValueError(f"Invalid S3 bucket name: {bucket!r}")
-    if not re.fullmatch(r"[a-z][a-z0-9_]*", entity):
-        raise ValueError(f"Invalid table entity name: {entity!r}")
     return f" LOCATION 's3://{bucket}/{entity}'"
 
 

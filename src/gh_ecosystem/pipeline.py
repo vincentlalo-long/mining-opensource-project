@@ -245,7 +245,7 @@ def main(argv=None):
         if target.mode == "aws" and backend != "aws_s3":
             raise ValueError("AWS deployment requires the aws_s3 raw backend")
         if target.mode == "aws":
-            raise ValueError("AWS pipeline requires scoped Iceberg credentials before staging raw input")
+            spark_submit.require_aws_catalog_credentials(config, target)
         if input_mode == "pre_staged" and backend != "aws_s3":
             raise ValueError("Pre-staged input requires the aws_s3 raw backend")
         if input_mode == "download":

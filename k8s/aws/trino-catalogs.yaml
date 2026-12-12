@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gh-aws-trino-catalogs
+data:
+  iceberg.properties: |
+    connector.name=iceberg
+    iceberg.security=READ_ONLY
+    iceberg.catalog.type=jdbc
+    iceberg.jdbc-catalog.schema-version=V0
+    iceberg.jdbc-catalog.catalog-name=gh_ecosystem
+    iceberg.jdbc-catalog.driver-class=org.postgresql.Driver
+    iceberg.jdbc-catalog.connection-url=${ENV:GH_MAIN_JDBC_URL}
+    iceberg.jdbc-catalog.connection-user=${ENV:GH_MAIN_JDBC_READER}
+    iceberg.jdbc-catalog.connection-password=${ENV:GH_MAIN_JDBC_READER_PASSWORD}
+    iceberg.jdbc-catalog.default-warehouse-dir=${ENV:GH_MAIN_WAREHOUSE}
+    fs.s3.enabled=true
+    s3.region=${ENV:AWS_REGION}
+    s3.auth-type=IAM_ROLE
+    s3.iam-role=${ENV:GH_MAIN_S3_READER_ROLE}
+  iceberg_demo.properties: |
+    connector.name=iceberg
+    iceberg.security=READ_ONLY
+    iceberg.catalog.type=jdbc
+    iceberg.jdbc-catalog.schema-version=V0
+    iceberg.jdbc-catalog.catalog-name=gh_ecosystem
+    iceberg.jdbc-catalog.driver-class=org.postgresql.Driver
+    iceberg.jdbc-catalog.connection-url=${ENV:GH_DEMO_JDBC_URL}
+    iceberg.jdbc-catalog.connection-user=${ENV:GH_DEMO_JDBC_READER}
+    iceberg.jdbc-catalog.connection-password=${ENV:GH_DEMO_JDBC_READER_PASSWORD}
+    iceberg.jdbc-catalog.default-warehouse-dir=${ENV:GH_DEMO_WAREHOUSE}
+    fs.s3.enabled=true
+    s3.region=${ENV:AWS_REGION}
+    s3.auth-type=IAM_ROLE
+    s3.iam-role=${ENV:GH_DEMO_S3_READER_ROLE}

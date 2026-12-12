@@ -5,18 +5,70 @@ import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, MANIFEST_COLUMNS, load_config, read_csv, write_csv
-from gh_ecosystem.pipeline import build_range, ingest_range, matches_minio, range_hours, record_run, stage_raw
+from gh_ecosystem.pipeline import build_range, ingest_range, main, matches_minio, range_hours, record_run, stage_raw
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class PipelineTests(unittest.TestCase):
+    def test_aws_main_admits_only_scoped_credentials_with_enough_time(self):
+        args = ["--from", "2024-01-01-0", "--to", "2024-01-01-0", "--config", "fixture.yml"]
+        near_expiry = (datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat()
+        for case, scopes, returncode, expected in (
+            ("missing", ["", ""], 1, "missing"),
+            ("invalid", ["main\ninvalid\n123\ntrue", "main\ntrue"], 0, "expiration"),
+            ("other scope", ["demo\n2099-01-01T00:00:00Z\n123\ntrue", "main\ntrue"], 0, "scope"),
+            ("empty session", ["main\n2099-01-01T00:00:00Z\n123\nfalse", "main\ntrue"], 0, "incomplete"),
+            ("missing version", ["main\n2099-01-01T00:00:00Z\n\ntrue", "main\ntrue"], 0, "resource version"),
+            ("expired", ["main\n2000-01-01T00:00:00Z\n123\ntrue", "main\ntrue"], 0, "expires too soon"),
+            ("near expiry", [f"main\n{near_expiry}\n123\ntrue", "main\ntrue"], 0, "expires too soon"),
+            ("other JDBC scope", ["main\n2099-01-01T00:00:00Z\n123\ntrue", "demo\ntrue"], 0, "scope"),
+            ("valid", ["main\n2099-01-01T00:00:00Z\n123\ntrue", "main\ntrue"], 0, None),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                config = load_config(ROOT / "config/contract-cluster.example.yml")
+                config["deployment"] = load_config(ROOT / "config/aws.example.yml")["deployment"]
+                config["iceberg"]["warehouse"] = "s3://fixture-curated/warehouse/main"
+                config["storage"].update(backend="aws_s3", raw_input="pre_staged")
+                config["inspection"]["manifest_path"] = str(Path(directory) / "manifest.csv")
+                config["inspection"]["experiments_path"] = str(Path(directory) / "experiments.csv")
+                write_csv(Path(config["inspection"]["experiments_path"]), EXPERIMENT_COLUMNS, [])
+
+                def kubectl(command, **kwargs):
+                    if command[1:3] == ["config", "current-context"]:
+                        return subprocess.CompletedProcess(command, 0, stdout="k3d-gh-aws\n")
+                    self.assertEqual(command[1:7], ["--context", "k3d-gh-aws", "-n", "gh", "get", "secret"])
+                    secret = command[7]
+                    self.assertIn(secret, ("gh-main-s3-writer", "gh-main-jdbc-writer"))
+                    output = scopes[0 if secret == "gh-main-s3-writer" else 1]
+                    return subprocess.CompletedProcess(command, returncode, stdout=output, stderr="not for logs")
+
+                rows = [{"hour": "2024-01-01-0", "status": "ok"}]
+                with patch("gh_ecosystem.pipeline.load_config", return_value=config), \
+                        patch("subprocess.run", side_effect=kubectl), \
+                        patch("gh_ecosystem.pipeline.load_staged_rows", return_value=rows) as stage, \
+                        patch("gh_ecosystem.pipeline.submit_job", return_value={"total_events": 1}) as submit, \
+                        patch("gh_ecosystem.pipeline.record_run"):
+                    if expected is None:
+                        main(args)
+                        stage.assert_called_once()
+                        self.assertEqual([call.args[2] for call in submit.call_args_list], ["bronze", "silver", "gold"])
+                    else:
+                        error = io.StringIO()
+                        with self.assertRaises(SystemExit), patch("sys.stderr", error):
+                            main(args)
+                        self.assertIn(expected, error.getvalue())
+                        self.assertNotIn("not for logs", error.getvalue())
+                        stage.assert_not_called()
+                        submit.assert_not_called()
+
     def test_minio_stat_accepts_json_lines_and_rejects_invalid_shapes(self):
         row = {"compressed_bytes": "3", "sha256": "abc"}
         stat = json.dumps({"size": 3, "metadata": {"X-Amz-Meta-Sha256": "abc"}})

@@ -24,6 +24,30 @@ CLUSTER = load_config(ROOT / "config/contract-cluster.example.yml")
 
 
 class SubmissionTests(unittest.TestCase):
+    def test_aws_driver_uses_scoped_session_and_jdbc_secrets(self):
+        for scope, namespace, trino_catalog in (("main", "gh", "iceberg"), ("demo", "gh-demo", "iceberg_demo")):
+            with self.subTest(scope=scope):
+                config = copy.deepcopy(CLUSTER)
+                config["deployment"] = {
+                    "mode": "aws", "cluster_name": "gh-aws", "kube_context": "k3d-gh-aws",
+                    "namespace": namespace, "trino_namespace": "gh", "trino_service": "trino",
+                    "trino_catalog": trino_catalog, "warehouse_scope": scope,
+                    "image_pins": {"spark": "spark@sha256:" + "a" * 64},
+                }
+                config["iceberg"]["warehouse"] = f"s3://fixture-curated/warehouse/{scope}"
+                config["storage"].pop("s3_access_key_env")
+                config["storage"].pop("s3_secret_key_env")
+                job = spark_submit.cluster_job(config, "test-driver")
+                environment = job["spec"]["template"]["spec"]["containers"][0]["env"]
+                entries = {var["name"]: var for var in environment}
+                for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+                    self.assertEqual(entries[key]["valueFrom"]["secretKeyRef"],
+                                     {"name": f"gh-{scope}-s3-writer", "key": key})
+                for field in ("jdbc_user_env", "jdbc_password_env"):
+                    entry = entries[config["iceberg"][field]]
+                    self.assertEqual(entry["valueFrom"]["secretKeyRef"]["name"], f"gh-{scope}-jdbc-writer")
+                self.assertEqual(entries["AWS_EC2_METADATA_DISABLED"]["value"], "true")
+
     def test_failed_docker_job_prints_both_logs_and_does_not_accept_a_result(self):
         with tempfile.TemporaryDirectory() as directory:
             output = io.StringIO()

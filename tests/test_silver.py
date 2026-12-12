@@ -133,6 +133,28 @@ class SilverUnitTests(unittest.TestCase):
         local_cfg["iceberg"]["warehouse"] = "/tmp/warehouse"
         self.assertEqual(silver_driver._location_clause(local_cfg, "silver", "events"), "")
 
+    def test_aws_curated_tables_use_their_own_warehouse_prefix(self):
+        for scope in ("main", "demo"):
+            with self.subTest(scope=scope):
+                config = copy.deepcopy(LOCAL)
+                config["deployment"] = {"mode": "aws", "warehouse_scope": scope}
+                root = f"s3://fixture-curated/warehouse/{scope}"
+                config["iceberg"]["warehouse"] = root
+                self.assertEqual(silver_driver._location_clause(config, "silver", "events"),
+                                 f" LOCATION '{root}/silver/events'")
+                self.assertEqual(silver_driver._location_clause(config, "gold", "event_volume_daily"),
+                                 f" LOCATION '{root}/gold/event_volume_daily'")
+
+    def test_aws_demo_rejects_main_or_ambiguous_warehouse_paths(self):
+        config = copy.deepcopy(LOCAL)
+        config["deployment"] = {"mode": "aws", "warehouse_scope": "demo"}
+        for path in ("s3://fixture-curated/warehouse/main", "s3://fixture-curated",
+                     "s3://fixture-curated/warehouse/../demo", "/tmp/warehouse/demo", None):
+            with self.subTest(path=path):
+                config["iceberg"]["warehouse"] = path
+                with self.assertRaisesRegex(ValueError, "iceberg.warehouse"):
+                    silver_driver._location_clause(config, "silver", "events")
+
     def test_extract_push_event_rejects_malformed_types(self):
         record = {
             "event_id": "1001",

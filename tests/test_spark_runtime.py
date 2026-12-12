@@ -51,6 +51,26 @@ class SparkRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ICEBERG_JDBC_PASSWORD"):
             spark_runtime.spark_settings(LOCAL, {k: v for k, v in ENV.items() if k != "ICEBERG_JDBC_PASSWORD"})
 
+    def test_aws_uses_session_credentials_from_separate_sdk_environment_providers(self):
+        config = copy.deepcopy(LOCAL)
+        config["deployment"] = {"mode": "aws", "warehouse_scope": "demo"}
+        config["iceberg"]["warehouse"] = "s3://fixture-curated/warehouse/demo/generation-1"
+        config["storage"].update(s3_path_style_access=False, s3_region="ap-southeast-1")
+        config["storage"].pop("s3_endpoint")
+
+        with self.assertRaisesRegex(ValueError, "AWS_SESSION_TOKEN"):
+            spark_runtime.spark_settings(config, ENV)
+        settings = spark_runtime.spark_settings(config, {**ENV, "AWS_SESSION_TOKEN": "fake-session"})
+        prefix = "spark.sql.catalog." + config["iceberg"]["catalog_name"]
+        self.assertEqual(settings["spark.hadoop.fs.s3a.aws.credentials.provider"],
+                         "com.amazonaws.auth.EnvironmentVariableCredentialsProvider")
+        self.assertEqual(settings[prefix + ".client.credentials-provider"],
+                         "software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider")
+        self.assertEqual(settings[prefix + ".warehouse"], config["iceberg"]["warehouse"])
+        self.assertEqual(settings[prefix + ".jdbc.schema-version"], "V0")
+        for value in ("test-key", "test-secret", "fake-session"):
+            self.assertNotIn(value, settings.values())
+
     def test_variable_payload_cache_batches_and_standalone_cores_follow_config(self):
         config = copy.deepcopy(LOCAL)
         config["spark"].update(cache_batch_rows=128, master="spark://master:7077", executor_cores=2, executor_instances=3)

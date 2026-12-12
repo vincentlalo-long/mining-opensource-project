@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from gh_ecosystem.ingest import _manifest_writer
+from gh_ecosystem.spark_runtime import AWS_SESSION_ENV, aws_warehouse_scope
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,41 @@ class DeploymentTarget:
         )
         if result.returncode or result.stdout.strip() != self.kube_context:
             raise ValueError(f"Expected active Kubernetes context {self.kube_context!r}")
+
+
+S3_SECRET_VERSION_ANNOTATION = "gh-ecosystem/s3-secret-version"
+
+
+def inspect_catalog_secret(target, scope, kind):
+    temporary = kind == "s3"
+    name = f"gh-{scope}-{kind}-writer"
+    keys = AWS_SESSION_ENV if temporary else ("POSTGRES_USER", "POSTGRES_PASSWORD")
+    fields = '{{index .metadata.annotations "gh-ecosystem/warehouse-scope"}}\n'
+    if temporary:
+        fields += ('{{index .metadata.annotations "gh-ecosystem/expires-at"}}\n'
+                   '{{.metadata.resourceVersion}}\n')
+    values = " ".join(f'(index .data "{key}")' for key in keys)
+    template = fields + "{{if and " + values + "}}true{{else}}false{{end}}"
+    result = subprocess.run(
+        target.kubectl("get", "secret", name, "-o", "go-template=" + template),
+        capture_output=True, text=True, timeout=10,
+    )
+    if result.returncode:
+        raise ValueError(f"Scoped Secret {name} is missing or unreadable")
+    output = result.stdout.splitlines()
+    if len(output) != (4 if temporary else 2) or output[0] != scope:
+        raise ValueError(f"Scoped Secret {name} does not match warehouse scope {scope}")
+    if output[-1] != "true":
+        raise ValueError(f"Scoped Secret {name} is incomplete")
+    return output
+
+
+def aws_s3_secret_state(config, target):
+    scope = aws_warehouse_scope(config)
+    _, expiry, version, _ = inspect_catalog_secret(target, scope, "s3")
+    if not version or version == "<no value>":
+        raise ValueError(f"Scoped Secret gh-{scope}-s3-writer has no resource version")
+    return expiry, version
 
 
 def resolve_target(config):

@@ -2,7 +2,16 @@
   "storage": {
     "backend": "aws_s3",
     "raw_input": "download",
-    "s3_region": "ap-southeast-1"
+    "s3_region": "ap-southeast-1",
+    "s3_path_style_access": false
+  },
+  "iceberg": {
+    "catalog_name": "gh_ecosystem",
+    "catalog_type": "jdbc",
+    "jdbc_uri": "jdbc:postgresql://postgres:5432/gh_main_catalog",
+    "jdbc_user_env": "ICEBERG_JDBC_USER",
+    "jdbc_password_env": "ICEBERG_JDBC_PASSWORD",
+    "warehouse": null
   },
   "spark": {
     "master": "spark://spark-master:7077",
@@ -10,6 +19,8 @@
   },
   "deployment": {
     "mode": "aws",
+    "warehouse_scope": "main",
+    "credential_margin_seconds": 300,
     "cluster_name": "gh-aws",
     "kube_context": "k3d-gh-aws",
     "namespace": "gh",

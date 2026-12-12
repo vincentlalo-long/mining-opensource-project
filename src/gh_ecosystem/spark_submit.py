@@ -16,15 +16,21 @@ import time
 import urllib.request
 import uuid
 import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from gh_ecosystem.bronze import record_evidence as record_bronze_evidence, resolve_path
 from gh_ecosystem.gold.driver import record_gold_evidence
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, MANIFEST_COLUMNS, load_config, read_csv, read_manifest, write_csv
-from gh_ecosystem.deployment import DeploymentTarget, profile_admission_lock, resolve_profile, resolve_target
+from gh_ecosystem.deployment import (
+    S3_SECRET_VERSION_ANNOTATION, DeploymentTarget, aws_s3_secret_state, inspect_catalog_secret,
+    profile_admission_lock, resolve_profile, resolve_target,
+)
 from gh_ecosystem.platform import CLUSTER, ROOT, SPARK_IMAGE
 from gh_ecosystem.silver.driver import record_silver_evidence
-from gh_ecosystem.spark_runtime import sql_identifier
+from gh_ecosystem.spark_runtime import (
+    aws_s3_pod_environment, aws_warehouse_scope, iceberg_warehouse, sql_identifier,
+)
 
 
 # Backwards-compatible alias used by existing tests
@@ -107,6 +113,29 @@ def kube(*args, target=None, serving=False, **kwargs):
     return run((target or DeploymentTarget()).kubectl(*args, serving=serving), **kwargs)
 
 
+def require_aws_catalog_credentials(config, target):
+    """Check scoped Secret references without printing credential values."""
+    iceberg_warehouse(config)
+    scope = aws_warehouse_scope(config)
+    timeout = config["spark"]["job_timeout_seconds"]
+    margin = config["deployment"].get("credential_margin_seconds", 300)
+    if type(timeout) is not int or timeout <= 0 or type(margin) is not int or margin < 0:
+        raise ValueError("AWS credentials require a positive job timeout and a non-negative expiry margin")
+
+    s3_secret = f"gh-{scope}-s3-writer"
+    expires, version = aws_s3_secret_state(config, target)
+    try:
+        expiry = datetime.fromisoformat(expires[:-1] + "+00:00" if expires.endswith("Z") else expires)
+        if expiry.tzinfo is None:
+            raise ValueError("missing offset")
+    except ValueError:
+        raise ValueError(f"Scoped Secret {s3_secret} has an invalid expiration timestamp") from None
+    if expiry <= datetime.now(timezone.utc) + timedelta(seconds=timeout + margin):
+        raise ValueError(f"Scoped Secret {s3_secret} expires too soon for the configured stage")
+    inspect_catalog_secret(target, scope, "jdbc")
+    return version
+
+
 def host_path(value):
     """Resolve paths from the documented /workspace cluster bundle on the submit host."""
     if value.startswith("/workspace/"):
@@ -166,12 +195,21 @@ def cluster_job(config, name, hour=None, *, job="bronze", target=None):
     variables = [{"name": "POD_IP", "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}}},
                  {"name": "PYTHONPATH", "value": "/runtime/package.zip"},
                  {"name": "TZ", "value": "UTC"}]
-    for settings, field, secret, key in (
+    jdbc_secret = "postgres-credentials"
+    storage_bindings = (
         (config["storage"], "s3_access_key_env", "minio-credentials", "MINIO_ROOT_USER"),
         (config["storage"], "s3_secret_key_env", "minio-credentials", "MINIO_ROOT_PASSWORD"),
-        (config["iceberg"], "jdbc_user_env", "postgres-credentials", "POSTGRES_USER"),
-        (config["iceberg"], "jdbc_password_env", "postgres-credentials", "POSTGRES_PASSWORD"),
-    ):
+    )
+    if target.mode == "aws":
+        iceberg_warehouse(config)
+        variables.extend(aws_s3_pod_environment(config))
+        jdbc_secret = f"gh-{aws_warehouse_scope(config)}-jdbc-writer"
+        storage_bindings = ()
+    jdbc_bindings = (
+        (config["iceberg"], "jdbc_user_env", jdbc_secret, "POSTGRES_USER"),
+        (config["iceberg"], "jdbc_password_env", jdbc_secret, "POSTGRES_PASSWORD"),
+    )
+    for settings, field, secret, key in (*storage_bindings, *jdbc_bindings):
         variables.append({"name": settings[field], "valueFrom": {"secretKeyRef": {"name": secret, "key": key}}})
     return {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": name, "namespace": target.namespace,
                                                                       "labels": {"app": "gh-spark-driver"}},
@@ -246,13 +284,15 @@ def cluster_configmap(config, name, hour, owner_uid, *, job="bronze", target=Non
     return configmap
 
 
-def validate_worker_deployment(config, deployment):
+def validate_worker_deployment(config, deployment, *, secret_version=None):
     spark = config["spark"]
     labels = deployment["metadata"].get("labels", {})
     if labels.get("gh-ecosystem-profile") != "managed":
         raise ValueError("The Spark worker deployment is outside the managed AWS profile")
     spec = deployment["spec"]
     annotations = spec["template"]["metadata"].get("annotations", {})
+    if secret_version is not None and annotations.get(S3_SECRET_VERSION_ANNOTATION) != secret_version:
+        raise ValueError("Spark workers must roll out with the current scoped S3 Secret")
     workers = spark["executor_instances"]
     if (spec.get("replicas") != workers or annotations.get("gh-ecosystem/workers") != str(workers)
             or annotations.get("gh-ecosystem/executor-cores") != str(spark["executor_cores"])
@@ -264,6 +304,12 @@ def validate_worker_deployment(config, deployment):
         raise ValueError("Spark driver or executor configuration does not match the admitted profile")
     containers = spec["template"]["spec"]["containers"]
     worker = next((container for container in containers if container["name"] == "spark-worker"), {})
+    if config.get("deployment", {}).get("mode") == "aws":
+        expected = aws_s3_pod_environment(config)
+        names = {entry["name"] for entry in expected}
+        actual = [entry for entry in worker.get("env", []) if entry.get("name") in names]
+        if actual != expected:
+            raise ValueError("Spark worker credentials do not match the selected warehouse scope")
     args = worker.get("args", [])
     limits = {"cpu": str(profile.cores), "memory": f"{profile.memory_gib}Gi"}
     if (args[:1] != [spark["master"]] or args[-4:] !=
@@ -291,8 +337,9 @@ def _run_cluster_job(config, target, hour, job):
     spec = job_spec(job)
     name = f"{job}-" + uuid.uuid4().hex[:10]
     if target.mode == "aws":
+        secret_version = require_aws_catalog_credentials(config, target)
         deployment = submit_kube("get", "deployment/spark-worker", "-o", "json", capture=True)
-        validate_worker_deployment(config, json.loads(deployment.stdout))
+        validate_worker_deployment(config, json.loads(deployment.stdout), secret_version=secret_version)
     # Validate the input bound before creating any Kubernetes resources.
     inputs = cluster_configmap(config, name, hour, "pending", job=job, target=target)
     submit_kube("create", "-f", "-", input_text=json.dumps(cluster_job(config, name, hour, job=job, target=target)))
