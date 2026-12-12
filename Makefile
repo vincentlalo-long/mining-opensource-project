@@ -49,7 +49,7 @@ check: ## markdown allowlist, no data files and results header
 	|| printf 'OK: no untracked data files outside data/\n'
 	@$(PY) -m gh_ecosystem.status --check-results
 
-test: test-contracts test-capacity test-ingest test-status test-bronze test-spark-runtime test-deployment test-silver test-gold test-serving test-pipeline test-aws-platform test-raw-store test-experiments test-partition test-scale test-fault ## run all network-free tests
+test: test-contracts test-capacity test-ingest test-status test-bronze test-spark-runtime test-deployment test-silver test-gold test-serving test-pipeline test-aws-platform test-raw-store test-experiments test-partition test-scale test-fault test-demo ## run all network-free tests
 
 inspect: ## inspect one GH Archive hour and record its schema
 	$(call require,src/gh_ecosystem/inspect.py)
@@ -201,3 +201,14 @@ aws-stop: ## stop the pinned AWS instance and retain state
 
 aws-cleanup: ## dry-run a scoped cleanup; APPLY=1 STACK=<name> deletes only that stack
 	$(PY) -m gh_ecosystem.aws_platform --config $(CONFIG) cleanup $(if $(filter 1,$(APPLY)),--apply --confirm-stack $(STACK),)
+
+test-demo: ## verify demo scope and non-destructive reset
+	$(PY) -m unittest discover -s tests -p 'test_demo.py' -v
+
+.PHONY: test-demo demo-run demo-reset
+demo-run: ## rebuild demo from shared immutable raw (use the scoped demo config)
+	$(PY) -c "from gh_ecosystem.demo import validate_demo_config; from gh_ecosystem.ingest import load_config; validate_demo_config(load_config('$(CONFIG)'))"
+	$(MAKE) all CONFIG=$(CONFIG) FROM=$(FROM) TO=$(TO) PY=$(PY)
+
+demo-reset: ## preview demo catalog reset; APPLY=1 unregisters tables and retains S3 files
+	$(PY) -m gh_ecosystem.demo --config $(CONFIG) $(if $(filter 1,$(APPLY)),--apply,)

@@ -256,6 +256,9 @@ def main(argv=None):
     try:
         config = load_config(args.config)
         target = resolve_target(config)
+        if target.mode == "aws" and config["deployment"].get("warehouse_scope") == "demo":
+            from gh_ecosystem.demo import validate_demo_config
+            validate_demo_config(config)
         target.require_active_context()
         backend = config["storage"].get("backend", "minio")
         input_mode = config["storage"].get("raw_input", "download")

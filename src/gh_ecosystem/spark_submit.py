@@ -37,6 +37,11 @@ from gh_ecosystem.spark_runtime import (
 record_evidence = record_bronze_evidence
 
 JOB_SPECS = {
+    "demo-reset": {
+        "script": "jobs/reset_demo.py", "runtime_script": "reset_demo.py",
+        "marker": "DEMO_RESET_RESULT=", "evidence_section": None,
+        "needs_manifest": False, "supports_hour": False, "recorder": None,
+    },
     "bronze": {
         "script": "jobs/build_bronze.py",
         "runtime_script": "build_bronze.py",
@@ -331,6 +336,9 @@ def cluster_submit(config, hour=None, *, job="bronze"):
 
 
 def _run_cluster_job(config, target, hour, job):
+    if target.mode == "aws" and config["deployment"].get("warehouse_scope") == "demo":
+        from gh_ecosystem.demo import validate_demo_config
+        validate_demo_config(config)
     def submit_kube(*args, **kwargs):
         return kube(*args, target=target, **kwargs)
 
