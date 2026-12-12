@@ -82,6 +82,8 @@
   "deployment": {
     "mode": "aws",
     "warehouse_scope": "main",
+    "credential_mode": "explicit-session",
+    "kubeconfig": "/root/gh-kubeconfig.yaml",
     "credential_margin_seconds": 300,
     "cluster_name": "gh-aws",
     "kube_context": "k3d-gh-aws",
@@ -125,6 +127,7 @@
       "demo": null
     },
     "operator_role_arn": null,
+    "refresh_host_role_arn": null,
     "trino_base_role_arn": null,
     "reader_role_arns": {
       "main": null,

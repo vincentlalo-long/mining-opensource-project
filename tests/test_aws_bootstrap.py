@@ -82,3 +82,23 @@ class BootstrapTests(unittest.TestCase):
         specs=boot.secret_requirements()
         self.assertIn(('gh-demo','gh-demo-s3-writer'),[(s['namespace'],s['name']) for s in specs])
         self.assertTrue(all('data' not in s and 'stringData' not in s for s in specs))
+
+    def test_rotating_profiles_mount_only_the_expected_scope_without_session_env(self):
+        from gh_ecosystem.aws_credentials import SESSION_KEYS, profile_mount
+        from gh_ecosystem.spark_submit import cluster_job
+
+        settings = config()
+        settings["deployment"]["credential_mode"] = "rotating-profile"
+        objects = boot.manifests(settings)
+        pods = [(obj["metadata"]["namespace"], obj["metadata"]["name"], obj["spec"]["template"]["spec"])
+                for obj in objects if obj["kind"] == "Deployment"]
+        job = cluster_job(settings, "gold-test", job="gold")
+        pods.append(("gh", "gold", job["spec"]["template"]["spec"]))
+        for namespace, name, pod in pods:
+            if name not in {"spark-worker", "trino", "gold"}:
+                continue
+            scope = "trino" if name == "trino" else ("demo" if namespace == "gh-demo" else "main")
+            volume, mount = profile_mount(scope)
+            self.assertIn(volume, pod["volumes"])
+            self.assertIn(mount, pod["containers"][0]["volumeMounts"])
+            self.assertFalse(set(SESSION_KEYS) & {env["name"] for env in pod["containers"][0]["env"]})

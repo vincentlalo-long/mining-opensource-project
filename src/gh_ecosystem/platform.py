@@ -15,12 +15,13 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from gh_ecosystem.contracts import validate_contract
+from gh_ecosystem.aws_credentials import ROTATING_PROFILE, profile_mount, require_profile_ready, rotating_profile
 from gh_ecosystem.deployment import (
     S3_SECRET_VERSION_ANNOTATION, DeploymentTarget, aws_s3_secret_state, profile_admission_lock,
     resolve_profile, resolve_target,
 )
 from gh_ecosystem.ingest import load_config
-from gh_ecosystem.spark_runtime import aws_s3_pod_environment
+from gh_ecosystem.spark_runtime import aws_s3_pod_environment, aws_warehouse_scope
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -469,6 +470,10 @@ def worker_profile_plan(settings, name=None, workers=None):
     pins = settings["deployment"].get("image_pins") or {}
     container["image"] = pins.get("spark", SPARK_IMAGE)
     container["env"].extend(aws_s3_pod_environment(settings))
+    if rotating_profile(settings):
+        volume, mount = profile_mount(aws_warehouse_scope(settings))
+        worker["spec"]["template"]["spec"]["volumes"].append(volume)
+        container["volumeMounts"].append(mount)
     container["args"] = [spark["master"], "--webui-port", "8081", "--cores", str(profile.cores),
                          "--memory", f"{profile.heap_gib}g"]
     limits = {"cpu": str(profile.cores), "memory": f"{profile.memory_gib}Gi"}
@@ -530,7 +535,11 @@ def switch_profile(config, name=None, workers=None, *, apply=False):
             raise CheckError("Refusing to replace a worker deployment outside the managed AWS profile")
         if pods or any(item.get("spec", {}).get("replicas", 0) for item in deployments):
             raise CheckError("Drain all old Spark workers before applying a new profile")
-        _, secret_version = aws_s3_secret_state(settings, target)
+        if rotating_profile(settings):
+            require_profile_ready(target, aws_warehouse_scope(settings))
+            secret_version = ROTATING_PROFILE
+        else:
+            _, secret_version = aws_s3_secret_state(settings, target)
         worker["spec"]["template"]["metadata"]["annotations"][S3_SECRET_VERSION_ANNOTATION] = secret_version
         run(target.kubectl("--request-timeout=10s", "apply", "-f", "-"),
             input_bytes=json.dumps(worker).encode())

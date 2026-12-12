@@ -125,12 +125,19 @@ def kube(*args, target=None, serving=False, **kwargs):
 
 def require_aws_catalog_credentials(config, target):
     """Check scoped Secret references without printing credential values."""
+    from gh_ecosystem.aws_credentials import ROTATING_PROFILE, require_profile_ready, rotating_profile
+
     iceberg_warehouse(config)
     scope = aws_warehouse_scope(config)
     timeout = config["spark"]["job_timeout_seconds"]
     margin = config["deployment"].get("credential_margin_seconds", 300)
     if type(timeout) is not int or timeout <= 0 or type(margin) is not int or margin < 0:
         raise ValueError("AWS credentials require a positive job timeout and a non-negative expiry margin")
+
+    if rotating_profile(config):
+        require_profile_ready(target, scope, margin)
+        inspect_catalog_secret(target, scope, "jdbc")
+        return ROTATING_PROFILE
 
     s3_secret = f"gh-{scope}-s3-writer"
     expires, version = aws_s3_secret_state(config, target)
@@ -185,6 +192,8 @@ def memory_mib(value):
 
 
 def cluster_job(config, name, hour=None, *, job="bronze", target=None):
+    from gh_ecosystem.aws_credentials import profile_mount, rotating_profile
+
     spec = job_spec(job)
     target = target or resolve_target(config)
     memory = memory_mib(config["spark"]["driver_memory"]) + memory_mib(config["spark"]["driver_memory_overhead"])
@@ -210,10 +219,17 @@ def cluster_job(config, name, hour=None, *, job="bronze", target=None):
         (config["storage"], "s3_access_key_env", "minio-credentials", "MINIO_ROOT_USER"),
         (config["storage"], "s3_secret_key_env", "minio-credentials", "MINIO_ROOT_PASSWORD"),
     )
+    volumes = [{"name": "input", "configMap": {"name": name + "-input"}}]
+    mounts = [{"name": "input", "mountPath": "/runtime", "readOnly": True}]
     if target.mode == "aws":
         iceberg_warehouse(config)
         variables.extend(aws_s3_pod_environment(config))
-        jdbc_secret = f"gh-{aws_warehouse_scope(config)}-jdbc-writer"
+        scope = aws_warehouse_scope(config)
+        if rotating_profile(config):
+            profile_volume, profile_volume_mount = profile_mount(scope)
+            volumes.append(profile_volume)
+            mounts.append(profile_volume_mount)
+        jdbc_secret = f"gh-{scope}-jdbc-writer"
         storage_bindings = ()
     jdbc_bindings = (
         (config["iceberg"], "jdbc_user_env", jdbc_secret, "POSTGRES_USER"),
@@ -230,10 +246,10 @@ def cluster_job(config, name, hour=None, *, job="bronze", target=None):
                         "automountServiceAccountToken": False,
                         "containers": [{"name": job, "image": image, "imagePullPolicy": "IfNotPresent",
                             "command": ["/opt/spark/bin/spark-submit"], "args": args, "env": variables,
-                            "volumeMounts": [{"name": "input", "mountPath": "/runtime", "readOnly": True}],
+                            "volumeMounts": mounts,
                             "resources": {"requests": {"cpu": driver_cpu if target.mode == "aws" else "250m", "memory": f"{memory}Mi"},
                                           "limits": {"cpu": driver_cpu if target.mode == "aws" else "2", "memory": f"{memory}Mi"}}}],
-                        "volumes": [{"name": "input", "configMap": {"name": name + "-input"}}]}}}}
+                        "volumes": volumes}}}}
 
 
 def parse_result(logs, *, marker="BRONZE_RESULT="):
@@ -295,6 +311,8 @@ def cluster_configmap(config, name, hour, owner_uid, *, job="bronze", target=Non
 
 
 def validate_worker_deployment(config, deployment, *, secret_version=None):
+    from gh_ecosystem.aws_credentials import SESSION_KEYS, profile_mount, rotating_profile
+
     spark = config["spark"]
     labels = deployment["metadata"].get("labels", {})
     if labels.get("gh-ecosystem-profile") != "managed":
@@ -320,6 +338,12 @@ def validate_worker_deployment(config, deployment, *, secret_version=None):
         actual = [entry for entry in worker.get("env", []) if entry.get("name") in names]
         if actual != expected:
             raise ValueError("Spark worker credentials do not match the selected warehouse scope")
+        if rotating_profile(config):
+            volume, mount = profile_mount(aws_warehouse_scope(config))
+            if (volume not in spec["template"]["spec"].get("volumes", [])
+                    or mount not in worker.get("volumeMounts", [])
+                    or any(entry["name"] in SESSION_KEYS for entry in worker.get("env", []))):
+                raise ValueError("Spark workers must use only the scoped rotating profile volume")
     args = worker.get("args", [])
     limits = {"cpu": str(profile.cores), "memory": f"{profile.memory_gib}Gi"}
     if (args[:1] != [spark["master"]] or args[-4:] !=
@@ -333,6 +357,11 @@ def validate_worker_deployment(config, deployment, *, secret_version=None):
 
 
 def cluster_submit(config, hour=None, *, job="bronze"):
+    timeout = config["spark"].get("job_timeout_seconds_by_stage", {}).get(job)
+    if timeout is not None:
+        if type(timeout) is not int or timeout <= 0:
+            raise ValueError(f"Spark job timeout for {job} must be a positive integer")
+        config = {**config, "spark": {**config["spark"], "job_timeout_seconds": timeout}}
     target = resolve_target(config)
     target.require_active_context()
     lease = profile_admission_lock(config) if target.mode == "aws" else nullcontext()

@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
+from gh_ecosystem.aws_credentials import profile_mount, profile_pod_environment, require_profile_ready, rotating_profile
 from gh_ecosystem.ingest import load_config
 from gh_ecosystem.deployment import resolve_target, profile_admission_lock, S3_SECRET_VERSION_ANNOTATION
 from gh_ecosystem import platform
@@ -57,7 +58,7 @@ def validate(config):
         if not re.fullmatch(r'arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+',arn):raise ValueError('Reader role ARN required')
     return target,plan
 
-def secret_requirements():
+def secret_requirements(config=None):
     specs=[{'namespace':'gh','name':'postgres-credentials','keys':['POSTGRES_USER','POSTGRES_PASSWORD']},
            {'namespace':'gh','name':'gh-catalog-passwords','keys':['GH_'+s+'_JDBC_'+r+'_PASSWORD' for s in ('MAIN','DEMO') for r in ('WRITER','READER')]},
            {'namespace':'gh','name':'gh-trino-credentials','keys':['AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN','GH_MAIN_JDBC_READER_PASSWORD','GH_DEMO_JDBC_READER_PASSWORD'],'annotations':['gh-ecosystem/expires-at']},
@@ -65,6 +66,11 @@ def secret_requirements():
     for scope,ns in [('main','gh'),('demo','gh-demo')]:
         specs.extend([{'namespace':ns,'name':f'gh-{scope}-jdbc-writer','keys':['POSTGRES_USER','POSTGRES_PASSWORD'],'warehouse_scope':scope},
                       {'namespace':ns,'name':f'gh-{scope}-s3-writer','keys':list(AWS_SESSION_ENV),'warehouse_scope':scope,'annotations':['gh-ecosystem/expires-at']}])
+    if config is not None and rotating_profile(config):
+        specs = [spec for spec in specs if not spec["name"].endswith("-s3-writer")]
+        trino = next(spec for spec in specs if spec["name"] == "gh-trino-credentials")
+        trino["keys"] = [key for key in trino["keys"] if key not in AWS_SESSION_ENV]
+        trino.pop("annotations")
     return specs
 
 def meta(kind,name,ns=None,**fields):
@@ -139,8 +145,12 @@ def manifests(config):
     settings={'config.properties':'coordinator=true\nnode-scheduler.include-coordinator=true\nhttp-server.http.port=8080\ndiscovery.uri=http://trino:8080\nquery.max-memory=2GB\nquery.max-memory-per-node=1GB\n',
         'jvm.config':'-server\n-Xmx3G\n-XX:+UseG1GC\n','node.properties':'node.environment=aws\nnode.id=trino-1\nnode.data-dir=/tmp/trino\n'}
     objects.append(meta('ConfigMap','trino-config','gh',data=settings))
-    env=envsecret('gh-trino-credentials',secret_requirements()[2]['keys'])+[{'name':'AWS_EC2_METADATA_DISABLED','value':'true'},
-        {'name':'AWS_REGION','value':config['storage']['s3_region']}]
+    env = envsecret("gh-trino-credentials", secret_requirements(config)[2]["keys"])
+    env.append({"name": "AWS_REGION", "value": config["storage"]["s3_region"]})
+    if rotating_profile(config):
+        env.extend(profile_pod_environment())
+    else:
+        env.append({"name": "AWS_EC2_METADATA_DISABLED", "value": "true"})
     for scope in ('main','demo'):
         env += [{'name':f'GH_{scope.upper()}_JDBC_URL','value':f'jdbc:postgresql://postgres:5432/gh_{scope}_catalog'},
                 {'name':f'GH_{scope.upper()}_JDBC_READER','value':f'gh_{scope}_reader'},
@@ -150,6 +160,11 @@ def manifests(config):
         volumes=[{'name':'config','configMap':{'name':'trino-config'}},{'name':'catalogs','configMap':{'name':'gh-aws-trino-catalogs'}}],
         mounts=[{'name':'config','mountPath':'/etc/trino/'+key,'subPath':key} for key in settings]+
                [{'name':'catalogs','mountPath':'/etc/trino/catalog','readOnly':True}]),service('trino','gh',[('http',8080)])]
+    if rotating_profile(config):
+        volume, mount = profile_mount("trino")
+        pod = objects[-2]["spec"]["template"]["spec"]
+        pod["volumes"].append(volume)
+        pod["containers"][0]["volumeMounts"].append(mount)
     superset={'superset_config.py':"import os\nSECRET_KEY = os.environ['SUPERSET_SECRET_KEY']\nSQLALCHEMY_DATABASE_URI = 'sqlite:////app/superset_home/superset.db'\nWTF_CSRF_ENABLED = True\n"}
     objects.append(meta('ConfigMap','superset-config','gh',data=superset))
     supenv=envsecret('superset-secret',['SUPERSET_SECRET_KEY','SUPERSET_ADMIN_PASSWORD'])+[
@@ -190,7 +205,7 @@ def apply(config, secret_file=None):
         path=Path(secret_file)
         if path.stat().st_mode & 0o077:raise ValueError('Secret file must be private mode 0600')
         secret_objects=load_config(path)
-        validate_secrets(secret_objects)
+        validate_secrets(secret_objects, config)
     with profile_admission_lock(config):
         clusters=json.loads(run(['k3d','cluster','list','-o','json']))
         if not any(c['name']==target.cluster_name for c in clusters):
@@ -204,16 +219,21 @@ def apply(config, secret_file=None):
         _kube(target,'apply','-f','-',data=json.dumps({'apiVersion':'v1','kind':'List','items':namespaces}))
         if secret_objects is not None:_kube(target,'apply','-f','-',data=json.dumps(secret_objects))
         # Secrets are configured separately by the owner; inspect key presence, never values.
-        for item in secret_requirements():
+        for item in secret_requirements(config):
             template='{{if and '+ ' '.join('(index .data "'+key+'")' for key in item['keys'])+'}}true{{else}}false{{end}}'
             command=['kubectl','--context',target.kube_context,'-n',item['namespace'],'get','secret',item['name'],'-o','go-template='+template]
             if run(command).strip()!='true':raise ValueError('Required scoped Secret is missing or incomplete')
         from datetime import datetime,timezone,timedelta
-        state_text=_kube(target,'get','secret','gh-trino-credentials','-o',
-            'go-template={{index .metadata.annotations "gh-ecosystem/expires-at"}}{{"\\n"}}{{.metadata.resourceVersion}}')
-        expiry,revision=state_text.strip().splitlines()
-        if datetime.fromisoformat(expiry.replace('Z','+00:00'))<=datetime.now(timezone.utc)+timedelta(seconds=config['spark']['job_timeout_seconds']+300):
-            raise ValueError('Trino base session expires too soon')
+        if rotating_profile(config):
+            require_profile_ready(target, "trino", config["deployment"].get("credential_margin_seconds", 300))
+            revision = _kube(target, "get", "secret", "gh-trino-credentials", "-o",
+                             "jsonpath={.metadata.resourceVersion}").strip()
+        else:
+            state_text=_kube(target,'get','secret','gh-trino-credentials','-o',
+                'go-template={{index .metadata.annotations "gh-ecosystem/expires-at"}}{{"\\n"}}{{.metadata.resourceVersion}}')
+            expiry,revision=state_text.strip().splitlines()
+            if datetime.fromisoformat(expiry.replace('Z','+00:00'))<=datetime.now(timezone.utc)+timedelta(seconds=config['spark']['job_timeout_seconds']+300):
+                raise ValueError('Trino base session expires too soon')
         for obj in objects:
             if obj['kind']=='Deployment' and obj['metadata']['name']=='trino':
                 obj['spec']['template']['metadata']['annotations']={'gh-ecosystem/trino-secret-version':revision}
@@ -237,6 +257,7 @@ def apply(config, secret_file=None):
         _kube(target,'apply','-f','-',data=json.dumps(job));_kube(target,'wait','--for=condition=complete','job/'+job['metadata']['name'],'--timeout=300s')
         for scope,ns in [('main','gh'),('demo','gh-demo')]:
             c=copy.deepcopy(config);c['deployment'].update(namespace=ns,warehouse_scope=scope)
+            c['iceberg']['warehouse'] = config['bootstrap']['warehouses'][scope]
             version=__import__('gh_ecosystem.spark_submit',fromlist=['require_aws_catalog_credentials']).require_aws_catalog_credentials(c,resolve_target(c))
             for o in objects:
                 if o['kind']=='Deployment' and o['metadata']['name']=='spark-worker' and o['metadata']['namespace']==ns:
@@ -246,9 +267,9 @@ def apply(config, secret_file=None):
         for name in ('spark-master','spark-worker','trino','superset'):_kube(target,'rollout','status','deployment/'+name,'--timeout=300s')
     return {'status':'bootstrapped','cloud_smoke':'pending'}
 
-def validate_secrets(document):
+def validate_secrets(document, config=None):
     if document.get('kind')!='List':raise ValueError('Secret input must be a Kubernetes List')
-    specs={(s['namespace'],s['name']):s for s in secret_requirements()}
+    specs={(s['namespace'],s['name']):s for s in secret_requirements(config)}
     seen=set()
     for obj in document.get('items',[]):
         m=obj.get('metadata',{});key=(m.get('namespace'),m.get('name'))
@@ -274,7 +295,7 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--config',required=True,type=Path)
     p.add_argument('--secret-file',type=Path)
     p.add_argument('command',choices=['render','apply','secrets','host','host-apply','iam']);args=p.parse_args(argv);c=load_config(args.config)
-    if args.command=='secrets':result=secret_requirements()
+    if args.command=='secrets':result=secret_requirements(c)
     elif args.command=='render':result={'apiVersion':'v1','kind':'List','items':manifests(c)}
     elif args.command=='apply':result=apply(c,args.secret_file)
     else:

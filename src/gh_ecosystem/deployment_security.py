@@ -84,7 +84,7 @@ def execute():
     from gh_ecosystem.aws_hardening import trusted_checkout
     from gh_ecosystem.ingest import load_config
     from gh_ecosystem.aws_bootstrap import validate_secrets,require_ec2
-    from gh_ecosystem.aws_credentials import ingest_environment
+    from gh_ecosystem.aws_credentials import ingest_environment, rotating_profile
     require_ec2()
     import time,signal
     deadline=time.monotonic()+3300
@@ -95,20 +95,27 @@ def execute():
     if checked(['git','-C',str(source),'status','--porcelain','--untracked-files=no']).strip():raise ValueError('Dirty source')
     config=load_config(private(pin['config']));artifacts(config)
     if config['bootstrap']['source_revision']!=pin['revision']:raise ValueError('Runtime revision mismatch')
-    # This is the ONLY deliberate host instance-profile S3 use: one owner-published ciphertext object.
-    hostenv={k:v for k,v in os.environ.items() if not k.startswith('AWS_')}
-    hostenv.update(AWS_CONFIG_FILE=os.devnull,AWS_SHARED_CREDENTIALS_FILE=os.devnull,AWS_EC2_METADATA_DISABLED='false')
-    with tempfile.TemporaryDirectory(dir=ROOT,prefix='.delivery-') as d:
-        cipher=Path(d)/'bundle.cms'
-        checked(['aws','s3api','get-object','--bucket',config['infra']['bucket_name'],'--key','deployment/credentials/workloads.cms','--region','ap-southeast-2',str(cipher)],env=hostenv)
-        if cipher.stat().st_size>4*1024*1024:raise ValueError('Encrypted bundle too large')
-        plaintext=checked(['openssl','cms','-decrypt','-binary','-inform','DER','-in',str(cipher),'-recip',str(ROOT/'delivery.crt'),'-inkey',str(private(ROOT/'delivery.key'))])
-        bundle=json.loads(plaintext.decode('utf-8-sig'));validate_secrets(bundle['secrets'])
-        session=bundle['ingest'];env=dict(os.environ)
-        env.update({k:session[k] for k in ('AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN')})
-        env['GH_INGEST_EXPIRES_AT']=session['Expiration'];env=ingest_environment(config,env)
-        atomic_private(ROOT/'secrets.yml',(json.dumps(bundle['secrets'])+'\n').encode())
-    for phase,args in [('bootstrap',['aws-bootstrap','SECRET_FILE='+str(ROOT/'secrets.yml'),'APPLY=1']),
+    bootstrap_args = ['aws-bootstrap', 'APPLY=1']
+    if rotating_profile(config):
+        env = ingest_environment(config)
+    else:
+        hostenv={k:v for k,v in os.environ.items() if not k.startswith('AWS_')}
+        hostenv.update(AWS_CONFIG_FILE=os.devnull,AWS_SHARED_CREDENTIALS_FILE=os.devnull,AWS_EC2_METADATA_DISABLED='false')
+        with tempfile.TemporaryDirectory(dir=ROOT,prefix='.delivery-') as d:
+            cipher=Path(d)/'bundle.cms'
+            checked(['aws','s3api','get-object','--bucket',config['infra']['bucket_name'],'--key','deployment/credentials/workloads.cms','--region','ap-southeast-2',str(cipher)],env=hostenv)
+            if cipher.stat().st_size>4*1024*1024:raise ValueError('Encrypted bundle too large')
+            plaintext=checked(['openssl','cms','-decrypt','-binary','-inform','DER','-in',str(cipher),'-recip',str(ROOT/'delivery.crt'),'-inkey',str(private(ROOT/'delivery.key'))])
+            bundle=json.loads(plaintext.decode('utf-8-sig'));validate_secrets(bundle['secrets'])
+            session=bundle['ingest'];env=dict(os.environ)
+            env.update({k:session[k] for k in ('AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN')})
+            env['GH_INGEST_EXPIRES_AT']=session['Expiration'];env=ingest_environment(config,env)
+            atomic_private(ROOT/'secrets.yml',(json.dumps(bundle['secrets'])+'\n').encode())
+        bootstrap_args.append('SECRET_FILE='+str(ROOT/'secrets.yml'))
+    env['HOME'] = str(Path.home())
+    if config['deployment'].get('kubeconfig'):
+        env['KUBECONFIG'] = str(private(config['deployment']['kubeconfig']))
+    for phase,args in [('bootstrap',bootstrap_args),
                        ('one_hour',['all','FROM=2024-01-01-0','TO=2024-01-01-0']),('serving',['serve','SMOKE_HOUR=2024-01-01-0'])]:
         # No credentials in argv, stdout or stderr. The permitted result vocabulary is fixed.
         process=None

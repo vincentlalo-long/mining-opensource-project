@@ -130,6 +130,11 @@ def main():
         from gh_ecosystem import spark_submit, platform
         jobs=json.loads(spark_submit.kube('get','jobs','-A','-o','json',target=target,capture=True).stdout)['items']
         platform.check_profile_switch(target,jobs,[])
+        from gh_ecosystem.aws_credentials import ingest_environment, require_profile_ready, rotating_profile
+        if rotating_profile(c):
+            ingest_environment(c)
+            require_profile_ready(target, "trino", c["deployment"].get("credential_margin_seconds", 300))
+            return
         # Ingestion uses a separate operator-issued session. Never discover or renew credentials here.
         from datetime import datetime,timezone,timedelta
         if not all(os.environ.get(k) for k in ('AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN')):
