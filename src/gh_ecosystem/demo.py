@@ -85,7 +85,7 @@ def reset_demo(config_path, *, apply=False):
         check_profile_switch(target, jobs, [])
         script = ("import urllib.request; "
                   "print(urllib.request.urlopen('http://127.0.0.1:8080/json/', timeout=5).read().decode())")
-        master = json.loads(spark_submit.kube('exec', 'deploy/spark-master', '--', 'python', '-c',
+        master = json.loads(spark_submit.kube('exec', 'deploy/spark-master', '--', 'python3', '-c',
                                              script, target=target, capture=True).stdout)
         if master.get('activeapps') != []:
             raise ValueError('Demo reset requires no active Spark applications')
