@@ -1,6 +1,7 @@
 import io
+import json
 import unittest
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -119,3 +120,92 @@ class DeploymentTests(unittest.TestCase):
                 pipeline.kubectl(settings, "exec", "deploy/minio")
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.args[0], ["kubectl", "config", "current-context"])
+
+
+class WorkerProfileTests(unittest.TestCase):
+    def profile(self, name="P", count=None):
+        settings = platform.load_config(platform.ROOT / "config/aws-profiles.example.yml")
+        return deployment.resolve_profile(settings, name, count)
+
+    def test_profiles_fit_16_cpu_64_gib(self):
+        self.assertEqual(self.profile().workers, 2)
+        self.assertEqual(self.profile().remaining(16, 64), (2, 6))
+        self.assertEqual([self.profile("A", n).cores for n in (1, 2, 4)], [2, 2, 2])
+        self.assertEqual([self.profile("B", n).cores * n for n in (1, 2, 4)], [8, 8, 8])
+        self.assertEqual([self.profile("B", n).heap_gib * n for n in (1, 2, 4)], [32, 32, 32])
+
+    def test_pipeline_profile_rejects_four_workers(self):
+        with self.assertRaisesRegex(ValueError, "worker count"):
+            self.profile("P", 4)
+
+    def test_worker_admission_rejects_undersized_host(self):
+        with self.assertRaisesRegex(ValueError, "host budget"):
+            self.profile().remaining(8, 32)
+
+    def test_profile_refuses_pending_driver_and_peer_worker_pool(self):
+        target = deployment.resolve_target(config())
+        for jobs, pods in (
+            ([{"metadata": {"labels": {"app": "gh-spark-driver"}}, "status": {}}], []),
+            ([], [{"metadata": {"namespace": "gh-other"}, "status": {"phase": "Pending"}}]),
+        ):
+            with self.subTest(jobs=jobs), self.assertRaisesRegex(platform.CheckError, "active|pool"):
+                platform.check_profile_switch(target, jobs, pods)
+
+    def test_profile_render_with_small_advertised_heap_rejects_driver(self):
+        settings = platform.load_config(platform.ROOT / "config/aws.example.yml")
+        _, profile, worker = platform.worker_profile_plan(settings)
+        spark = {"spark": {**settings["spark"], **profile.spark_settings()}}
+        worker["metadata"]["generation"] = 1
+        worker["status"] = {"replicas": 2, "observedGeneration": 1, "updatedReplicas": 2, "readyReplicas": 2}
+        spark_submit.validate_worker_deployment(spark, worker)
+        worker["spec"]["template"]["spec"]["containers"][0]["args"][-1] = "768m"
+        with self.assertRaisesRegex(ValueError, "advertised heap"):
+            spark_submit.validate_worker_deployment(spark, worker)
+
+    def test_local_apply_is_rejected_before_contacting_cluster(self):
+        from contextlib import ExitStack
+        settings = platform.load_config(platform.ROOT / "config/aws.example.yml")
+        settings["deployment"]["image_pins"] = {
+            name: name + "@sha256:" + "a" * 64 for name in ("spark", "superset", "k3s")
+        }
+        settings["deployment"]["ami_id"] = "ami-" + "a" * 17
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(platform, "worker_profile_plan",
+                                             return_value=(deployment.resolve_target(config()), self.profile(), {})))
+            stack.enter_context(patch.object(platform, "load_config", return_value=settings))
+            stack.enter_context(patch.object(platform, "infrastructure_plan", return_value=settings["deployment"]))
+            stack.enter_context(patch.object(platform.sys, "platform", "win32"))
+            command = stack.enter_context(patch.object(platform, "run"))
+            with self.assertRaisesRegex(platform.CheckError, "only be applied"):
+                platform.switch_profile("fixture.yml", apply=True)
+        command.assert_not_called()
+
+    def test_tcp_ready_without_spark_master_registration_fails_validation(self):
+        profile = self.profile()
+        workers = [{"state": "ALIVE", "cores": 4, "memory": 16384}]
+        self.assertFalse(platform.registered_worker_profile(workers, profile))
+        self.assertTrue(platform.registered_worker_profile(workers * 2, profile))
+
+    def test_switch_does_not_apply_while_old_workers_are_terminating(self):
+        settings = platform.load_config(platform.ROOT / "config/aws.example.yml")
+        target, profile, worker = platform.worker_profile_plan(settings)
+        responses = [
+            {"items": []},
+            {"items": [{"metadata": {"namespace": target.namespace, "deletionTimestamp": "now"},
+                        "status": {"phase": "Running"}}]},
+            {"items": []},
+            {"activeapps": [], "workers": []},
+            {"items": [{"metadata": {"labels": {"gh-ecosystem-profile": "managed"}},
+                        "spec": {"replicas": 0}}]},
+        ]
+        with patch.object(platform, "load_config", return_value=settings), \
+                patch.object(platform, "worker_profile_plan", return_value=(target, profile, worker)), \
+                patch.object(platform, "infrastructure_plan", return_value={"image_pins": True, "ami_id": True}), \
+                patch.object(platform, "_aws_host_capacity", return_value=(16, 64)), \
+                patch.object(deployment.DeploymentTarget, "require_active_context"), \
+                patch.object(platform, "profile_admission_lock", return_value=nullcontext()), \
+                patch.object(platform, "run", side_effect=[SimpleNamespace(stdout=json.dumps(body))
+                                                           for body in responses]) as command:
+            with self.assertRaisesRegex(platform.CheckError, "Drain all old"):
+                platform.switch_profile("fixture.yml", apply=True)
+        self.assertTrue(all("apply" not in entry.args[0] for entry in command.call_args_list))

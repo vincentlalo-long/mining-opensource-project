@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from gh_ecosystem.contracts import validate_contract
-from gh_ecosystem.deployment import DeploymentTarget, resolve_target
+from gh_ecosystem.deployment import DeploymentTarget, profile_admission_lock, resolve_profile, resolve_target
 from gh_ecosystem.ingest import load_config
 
 
@@ -399,6 +399,143 @@ def down(config):
     return 0
 
 
+def check_profile_switch(target, jobs, pods):
+    for job in jobs:
+        metadata = job.get("metadata", {})
+        name = metadata.get("name", "")
+        if (metadata.get("labels", {}).get("app") != "gh-spark-driver"
+                and not name.startswith(("bronze-", "silver-", "gold-", "exp-", "fault-", "spark-smoke"))):
+            continue
+        status = job.get("status", {})
+        terminal = any(condition.get("status") == "True" and condition.get("type") in {"Complete", "Failed"}
+                       for condition in status.get("conditions", []))
+        if not terminal:
+            raise CheckError("A Spark driver is active or pending; drain it before switching profiles")
+    for pod in pods:
+        if (pod.get("metadata", {}).get("namespace") != target.namespace
+                and pod.get("status", {}).get("phase") not in {"Failed", "Succeeded"}):
+            raise CheckError("Another Spark worker pool is active; drain it before switching profiles")
+
+
+def _aws_host_capacity():
+    """Read live host and cgroup limits without cloud metadata or APIs."""
+    if sys.platform != "linux" or Path("/sys/class/dmi/id/sys_vendor").read_text().strip() != "Amazon EC2":
+        raise CheckError("Production worker profiles can only be applied on the target EC2 host")
+    cpu = len(os.sched_getaffinity(0))
+    ram = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    cg_root = Path("/sys/fs/cgroup")
+    relative = next((line[3:].lstrip("/") for line in Path("/proc/self/cgroup").read_text().splitlines()
+                     if line.startswith("0::")), None)
+    if relative is None:
+        raise CheckError("Cannot prove the AWS process resource boundary without cgroup v2")
+    cg_path = cg_root / relative
+    for group in (cg_path, *cg_path.parents):
+        if group != cg_root and cg_root not in group.parents:
+            break
+        cpu_limit = group / "cpu.max"
+        if cpu_limit.is_file():
+            quota, interval = cpu_limit.read_text().split()
+            if quota != "max":
+                cpu = min(cpu, int(quota) // int(interval))
+        memory_limit = group / "memory.max"
+        if memory_limit.is_file():
+            limit = memory_limit.read_text().strip()
+            if limit != "max":
+                ram = min(ram, int(limit))
+    return cpu, ram / 1024**3
+
+
+def worker_profile_plan(settings, name=None, workers=None):
+    target = resolve_target(settings)
+    if target.mode != "aws":
+        raise ValueError("Worker profile rendering requires deployment.mode=aws")
+    spark = settings["spark"]
+    definitions = load_config(ROOT / spark["profile_config"])
+    profile = resolve_profile(definitions, name, workers)
+    if not re.fullmatch(r"spark://[a-zA-Z0-9.-]+:[0-9]+", spark["master"]):
+        raise ValueError("The worker profile requires a Spark Standalone master service")
+    worker = load_config(ROOT / "k8s/aws/spark.yaml")
+    worker["metadata"]["namespace"] = target.namespace
+    worker["spec"]["replicas"] = profile.workers
+    worker["spec"]["template"]["metadata"]["annotations"] = {
+        "gh-ecosystem/profile": profile.name, "gh-ecosystem/workers": str(profile.workers),
+        "gh-ecosystem/executor-cores": str(profile.cores), "gh-ecosystem/executor-heap": f"{profile.heap_gib}g",
+    }
+    container = worker["spec"]["template"]["spec"]["containers"][0]
+    pins = settings["deployment"].get("image_pins") or {}
+    container["image"] = pins.get("spark", SPARK_IMAGE)
+    container["args"] = [spark["master"], "--webui-port", "8081", "--cores", str(profile.cores),
+                         "--memory", f"{profile.heap_gib}g"]
+    limits = {"cpu": str(profile.cores), "memory": f"{profile.memory_gib}Gi"}
+    container["resources"] = {"requests": limits, "limits": limits}
+    return target, profile, worker
+
+
+def registered_worker_profile(workers, profile):
+    active = [worker for worker in workers if worker.get("state") == "ALIVE"]
+    return len(active) == profile.workers and all(
+        worker.get("cores") == profile.cores and worker.get("memory") == profile.heap_gib * 1024
+        for worker in active
+    )
+
+
+def switch_profile(config, name=None, workers=None, *, apply=False):
+    settings = load_config(config)
+    target, profile, worker = worker_profile_plan(settings, name, workers)
+    if not apply:
+        print(json.dumps({"worker": worker, "spark": profile.spark_settings()}, indent=2))
+        return 0
+    infrastructure = infrastructure_plan(settings)
+    if not infrastructure["image_pins"] or not infrastructure["ami_id"]:
+        raise CheckError("AWS worker apply requires explicit image digests and AMI ID")
+    profile.remaining(*_aws_host_capacity())
+    target.require_active_context()
+
+    def query(*arguments, namespaced=False):
+        response = run(target.kubectl("--request-timeout=10s", *arguments, namespaced=namespaced), capture=True)
+        return json.loads(response.stdout)["items"]
+
+    script = ("import urllib.request; "
+              "print(urllib.request.urlopen('http://127.0.0.1:8080/json/', timeout=5).read().decode())")
+    master = settings["deployment"].get("spark_master_deployment", "spark-master")
+    if not isinstance(master, str) or not re.fullmatch(r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?", master):
+        raise ValueError("Invalid deployment.spark_master_deployment")
+
+    def master_status():
+        result = run(target.kubectl("--request-timeout=10s", "exec", f"deploy/{master}",
+                                   "--", "python", "-c", script), capture=True)
+        info = json.loads(result.stdout)
+        if not isinstance(info.get("activeapps"), list) or not isinstance(info.get("workers"), list):
+            raise CheckError("Cannot verify applications and workers registered at the Spark master")
+        return info
+
+    with profile_admission_lock(settings):
+        jobs = query("get", "jobs", "-A", "-o", "json")
+        pods = query("get", "pods", "-A", "-l", "app=spark-worker", "-o", "json")
+        check_profile_switch(target, jobs, pods)
+        active_drivers = query("get", "pods", "-A", "-l", "app=gh-spark-driver", "-o", "json")
+        if any(pod.get("status", {}).get("phase") not in {"Succeeded", "Failed"} for pod in active_drivers):
+            raise CheckError("A Spark driver pod is active or pending")
+        if master_status()["activeapps"]:
+            raise CheckError("The Spark master reports active applications")
+        deployments = query("get", "deployments", "--field-selector=metadata.name=spark-worker",
+                            "-o", "json", namespaced=True)
+        if any(item.get("metadata", {}).get("labels", {}).get("gh-ecosystem-profile") != "managed"
+               for item in deployments):
+            raise CheckError("Refusing to replace a worker deployment outside the managed AWS profile")
+        if pods or any(item.get("spec", {}).get("replicas", 0) for item in deployments):
+            raise CheckError("Drain all old Spark workers before applying a new profile")
+        run(target.kubectl("--request-timeout=10s", "apply", "-f", "-"),
+            input_bytes=json.dumps(worker).encode())
+        run(target.kubectl("rollout", "status", "deployment/spark-worker", "--timeout=180s"))
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if registered_worker_profile(master_status()["workers"], profile):
+                return 0
+            time.sleep(2)
+        raise CheckError("A ready worker failed to register with the requested Spark allocation")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default=ROOT / "config/dev.yml", type=Path)
@@ -408,12 +545,18 @@ def main(argv=None):
     up_parser.add_argument("--hour", default=DEFAULT_HOUR)
     up_parser.add_argument("--render", action="store_true", help="render AWS infrastructure without accessing Kubernetes")
     subparsers.add_parser("down", help="delete the k3d cluster")
+    profile_parser = subparsers.add_parser("spark-profile", help="render or switch an admitted Spark worker profile")
+    profile_parser.add_argument("--profile")
+    profile_parser.add_argument("--workers", type=int)
+    profile_parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "doctor":
             return 0 if doctor(args.config) else 1
         if args.command == "up":
             return up(args.config, args.hour, render=args.render)
+        if args.command == "spark-profile":
+            return switch_profile(args.config, args.profile, args.workers, apply=args.apply)
         if args.command == "down":
             return down(args.config)
     except (CheckError, ValueError, OSError, subprocess.TimeoutExpired) as error:

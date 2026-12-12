@@ -62,6 +62,8 @@ def spark_settings(config, environ=None):
     if config["spark"]["session_timezone"] != "UTC":
         raise ValueError("Spark requires spark.session_timezone=UTC")
     if config["spark"]["master"].startswith("spark://"):
+        if config.get("deployment", {}).get("mode") == "aws":
+            settings["spark.dynamicAllocation.enabled"] = "false"
         settings["spark.cores.max"] = str(config["spark"]["executor_cores"] * config["spark"]["executor_instances"])
     return settings
 

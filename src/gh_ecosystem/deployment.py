@@ -3,6 +3,9 @@
 import re
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
+
+from gh_ecosystem.ingest import _manifest_writer
 
 
 @dataclass(frozen=True)
@@ -59,3 +62,61 @@ def resolve_target(config):
     if not isinstance(catalog, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", catalog):
         raise ValueError("Invalid deployment.trino_catalog")
     return DeploymentTarget(mode=mode, kube_context=context, trino_catalog=catalog, **values)
+
+@dataclass(frozen=True)
+class ResourceProfile:
+    name: str
+    workers: int
+    cores: int
+    heap_gib: int
+    memory_gib: int
+    reserved_cpu: int
+    reserved_memory_gib: int
+    driver_cores: int
+    driver_heap_gib: int
+    driver_overhead_gib: int
+
+    def remaining(self, cpu, memory_gib):
+        free_cpu = cpu - self.reserved_cpu - self.workers * self.cores
+        free_memory = memory_gib - self.reserved_memory_gib - self.workers * self.memory_gib
+        if free_cpu < 1 or free_memory < 1:
+            raise ValueError(f"Worker profile {self.name} exceeds the host budget or leaves no headroom")
+        return free_cpu, free_memory
+
+    def spark_settings(self):
+        return {
+            "executor_instances": self.workers, "executor_cores": self.cores,
+            "executor_memory": f"{self.heap_gib}g", "driver_memory": f"{self.driver_heap_gib}g",
+            "driver_memory_overhead": f"{self.driver_overhead_gib}g", "driver_cores": self.driver_cores,
+        }
+
+
+def resolve_profile(settings, profile=None, workers=None):
+    name = profile if profile is not None else settings["default_profile"]
+    count = workers if workers is not None else settings["default_workers"]
+    if name not in settings["profiles"]:
+        raise ValueError(f"Unknown worker profile: {name!r}")
+    allocations = settings["profiles"][name]
+    if type(count) is not int or count not in (1, 2, 4) or str(count) not in allocations:
+        raise ValueError(f"Invalid worker count for profile {name!r}")
+    cores, heap, memory = allocations[str(count)]
+    host = settings["host"]
+    driver = settings["driver"]
+    fields = (cores, heap, memory, host["reserved_cpu"], host["reserved_memory_gib"],
+              driver["cores"], driver["heap_gib"], driver["overhead_gib"])
+    if any(type(value) is not int or value < 1 for value in fields):
+        raise ValueError("Resource profile sizes must be positive integers")
+    if heap >= memory:
+        raise ValueError("The worker pod needs room above the advertised executor heap")
+    if (driver["cores"] >= host["reserved_cpu"]
+            or driver["heap_gib"] + driver["overhead_gib"] >= host["reserved_memory_gib"]):
+        raise ValueError("The host reserve must cover the driver and platform services")
+    result = ResourceProfile(name, count, *fields)
+    result.remaining(host["cpu"], host["memory_gib"])
+    return result
+
+def profile_admission_lock(config):
+    state = config["deployment"].get("mounts", {}).get("state")
+    if not isinstance(state, str) or not Path(state).is_absolute() or not Path(state).is_dir():
+        raise ValueError("AWS profile admission requires an existing absolute host state mount")
+    return _manifest_writer(Path(state) / "spark-profile")

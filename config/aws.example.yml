@@ -4,6 +4,10 @@
     "raw_input": "download",
     "s3_region": "ap-southeast-1"
   },
+  "spark": {
+    "master": "spark://spark-master:7077",
+    "profile_config": "config/aws-profiles.example.yml"
+  },
   "deployment": {
     "mode": "aws",
     "cluster_name": "gh-aws",

@@ -1,6 +1,7 @@
 """Shared Spark runtime adapter for bronze, silver and gold: pinned Docker local Spark or k3d driver Job."""
 
 import argparse
+from contextlib import nullcontext
 import base64
 import copy
 import csv
@@ -20,7 +21,7 @@ from pathlib import Path
 from gh_ecosystem.bronze import record_evidence as record_bronze_evidence, resolve_path
 from gh_ecosystem.gold.driver import record_gold_evidence
 from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, MANIFEST_COLUMNS, load_config, read_csv, read_manifest, write_csv
-from gh_ecosystem.deployment import DeploymentTarget, resolve_target
+from gh_ecosystem.deployment import DeploymentTarget, profile_admission_lock, resolve_profile, resolve_target
 from gh_ecosystem.platform import CLUSTER, ROOT, SPARK_IMAGE
 from gh_ecosystem.silver.driver import record_silver_evidence
 from gh_ecosystem.spark_runtime import sql_identifier
@@ -146,7 +147,14 @@ def memory_mib(value):
 
 def cluster_job(config, name, hour=None, *, job="bronze", target=None):
     spec = job_spec(job)
+    target = target or resolve_target(config)
     memory = memory_mib(config["spark"]["driver_memory"]) + memory_mib(config["spark"]["driver_memory_overhead"])
+    driver_cpu = str(config["spark"].get("driver_cores", 2))
+    image = SPARK_IMAGE
+    if target.mode == "aws":
+        image = (config["deployment"].get("image_pins") or {}).get("spark")
+        if not isinstance(image, str) or not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", image):
+            raise ValueError("AWS Spark driver requires a pinned Spark image digest")
     args = spark_arguments(config) + [
         "--conf", "spark.driver.host=$(POD_IP)",
         "--conf", "spark.driver.bindAddress=0.0.0.0",
@@ -165,16 +173,18 @@ def cluster_job(config, name, hour=None, *, job="bronze", target=None):
         (config["iceberg"], "jdbc_password_env", "postgres-credentials", "POSTGRES_PASSWORD"),
     ):
         variables.append({"name": settings[field], "valueFrom": {"secretKeyRef": {"name": secret, "key": key}}})
-    return {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": name, "namespace": (target or resolve_target(config)).namespace},
+    return {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": name, "namespace": target.namespace,
+                                                                      "labels": {"app": "gh-spark-driver"}},
             "spec": {"backoffLimit": 0, "activeDeadlineSeconds": config["spark"]["job_timeout_seconds"],
                      "ttlSecondsAfterFinished": 3600,
-                     "template": {"spec": {"restartPolicy": "Never", "enableServiceLinks": False,
+                     "template": {"metadata": {"labels": {"app": "gh-spark-driver"}},
+                                  "spec": {"restartPolicy": "Never", "enableServiceLinks": False,
                         "automountServiceAccountToken": False,
-                        "containers": [{"name": job, "image": SPARK_IMAGE, "imagePullPolicy": "IfNotPresent",
+                        "containers": [{"name": job, "image": image, "imagePullPolicy": "IfNotPresent",
                             "command": ["/opt/spark/bin/spark-submit"], "args": args, "env": variables,
                             "volumeMounts": [{"name": "input", "mountPath": "/runtime", "readOnly": True}],
-                            "resources": {"requests": {"cpu": "250m", "memory": f"{memory}Mi"},
-                                          "limits": {"cpu": "2", "memory": f"{memory}Mi"}}}],
+                            "resources": {"requests": {"cpu": driver_cpu if target.mode == "aws" else "250m", "memory": f"{memory}Mi"},
+                                          "limits": {"cpu": driver_cpu if target.mode == "aws" else "2", "memory": f"{memory}Mi"}}}],
                         "volumes": [{"name": "input", "configMap": {"name": name + "-input"}}]}}}}
 
 
@@ -236,14 +246,53 @@ def cluster_configmap(config, name, hour, owner_uid, *, job="bronze", target=Non
     return configmap
 
 
+def validate_worker_deployment(config, deployment):
+    spark = config["spark"]
+    labels = deployment["metadata"].get("labels", {})
+    if labels.get("gh-ecosystem-profile") != "managed":
+        raise ValueError("The Spark worker deployment is outside the managed AWS profile")
+    spec = deployment["spec"]
+    annotations = spec["template"]["metadata"].get("annotations", {})
+    workers = spark["executor_instances"]
+    if (spec.get("replicas") != workers or annotations.get("gh-ecosystem/workers") != str(workers)
+            or annotations.get("gh-ecosystem/executor-cores") != str(spark["executor_cores"])
+            or annotations.get("gh-ecosystem/executor-heap") != spark["executor_memory"]):
+        raise ValueError("The applied worker count, cores or advertised heap do not match Spark settings")
+    definitions = load_config(host_path(spark["profile_config"]))
+    profile = resolve_profile(definitions, annotations.get("gh-ecosystem/profile"), workers)
+    if any(spark.get(name) != value for name, value in profile.spark_settings().items()):
+        raise ValueError("Spark driver or executor configuration does not match the admitted profile")
+    containers = spec["template"]["spec"]["containers"]
+    worker = next((container for container in containers if container["name"] == "spark-worker"), {})
+    args = worker.get("args", [])
+    limits = {"cpu": str(profile.cores), "memory": f"{profile.memory_gib}Gi"}
+    if (args[:1] != [spark["master"]] or args[-4:] !=
+            ["--cores", str(profile.cores), "--memory", spark["executor_memory"]]
+            or worker.get("resources") != {"requests": limits, "limits": limits}):
+        raise ValueError("Actual worker launch resources or advertised heap differ from the admitted profile")
+    status = deployment.get("status", {})
+    if (status.get("replicas") != workers or status.get("observedGeneration") != deployment["metadata"].get("generation")
+            or status.get("updatedReplicas") != workers or status.get("readyReplicas") != workers):
+        raise ValueError("The managed Spark worker rollout is not ready")
+
+
 def cluster_submit(config, hour=None, *, job="bronze"):
     target = resolve_target(config)
     target.require_active_context()
+    lease = profile_admission_lock(config) if target.mode == "aws" else nullcontext()
+    with lease:
+        return _run_cluster_job(config, target, hour, job)
+
+
+def _run_cluster_job(config, target, hour, job):
     def submit_kube(*args, **kwargs):
         return kube(*args, target=target, **kwargs)
 
     spec = job_spec(job)
     name = f"{job}-" + uuid.uuid4().hex[:10]
+    if target.mode == "aws":
+        deployment = submit_kube("get", "deployment/spark-worker", "-o", "json", capture=True)
+        validate_worker_deployment(config, json.loads(deployment.stdout))
     # Validate the input bound before creating any Kubernetes resources.
     inputs = cluster_configmap(config, name, hour, "pending", job=job, target=target)
     submit_kube("create", "-f", "-", input_text=json.dumps(cluster_job(config, name, hour, job=job, target=target)))

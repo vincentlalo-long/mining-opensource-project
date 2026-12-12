@@ -27,7 +27,7 @@ define require
 	@[ -e $(1) ] || { printf 'not implemented yet: %s\n' '$(1)'; exit 1; }
 endef
 
-.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-deployment test-silver test-silver-spark test-gold test-gold-spark test-serving test-pipeline test-raw-store test-experiments test-partition test-partition-spark test-scale test-scale-spark test-fault bronze silver gold serve all exp fault doctor up down
+.PHONY: help status check test inspect contract-check test-contracts measure-source capacity-check test-capacity ingest test-ingest test-status test-bronze test-bronze-spark test-spark-runtime test-deployment test-silver test-silver-spark test-gold test-gold-spark test-serving test-pipeline test-raw-store test-experiments test-partition test-partition-spark test-scale test-scale-spark test-fault bronze silver gold serve all exp fault doctor up down spark-profile
 
 help: ## list targets
 	@printf 'targets (CONFIG=%s):\n' '$(CONFIG)'
@@ -168,6 +168,9 @@ fault: ## kill one worker during processing, record recovery time
 
 doctor: ## check docker, k3d, kubectl, ports, disk, memory and config parity
 	$(PY) -m gh_ecosystem.platform --config $(CONFIG) doctor
+
+spark-profile: ## render a worker profile; explicit APPLY=1 enables an admitted AWS-only switch
+	$(PY) -m gh_ecosystem.platform --config $(CONFIG) spark-profile $(if $(PROFILE),--profile $(PROFILE),) $(if $(WORKERS),--workers $(WORKERS),) $(if $(filter 1,$(APPLY)),--apply,)
 
 up: ## create k3d and run MinIO/Spark/Trino/Superset smoke checks
 	$(PY) -m gh_ecosystem.platform --config $(CONFIG) up --hour $(SMOKE_HOUR) $(if $(filter 1,$(INFRASTRUCTURE_PLAN)),--render,)

@@ -1,0 +1,26 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {"name": "spark-worker", "labels": {"app": "spark-worker", "gh-ecosystem-profile": "managed"}},
+  "spec": {
+    "replicas": 2,
+    "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1}},
+    "selector": {"matchLabels": {"app": "spark-worker"}},
+    "template": {
+      "metadata": {"labels": {"app": "spark-worker", "gh-ecosystem-profile": "managed"}},
+      "spec": {
+        "enableServiceLinks": false,
+        "automountServiceAccountToken": false,
+        "volumes": [{"name": "scratch", "hostPath": {"path": "/srv/gh/scratch", "type": "Directory"}}],
+        "containers": [{
+          "name": "spark-worker",
+          "command": ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker"],
+          "ports": [{"name": "webui", "containerPort": 8081}],
+          "readinessProbe": {"tcpSocket": {"port": "webui"}, "initialDelaySeconds": 15},
+          "env": [{"name": "SPARK_LOCAL_DIRS", "value": "/scratch"}],
+          "volumeMounts": [{"name": "scratch", "mountPath": "/scratch"}]
+        }]
+      }
+    }
+  }
+}
