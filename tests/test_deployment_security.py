@@ -36,6 +36,13 @@ class SecurityTests(unittest.TestCase):
             for name,value in sec.artifacts(config()).items():(plan/name).write_text(json.dumps(value))
             fake=root/'fake.py';log=root/'calls.jsonl'
             fake.write_text('''import json,os,sys
+from pathlib import Path
+prior=[json.loads(x) for x in Path(os.environ['FAKE_AWS_LOG']).read_text().splitlines()] if Path(os.environ['FAKE_AWS_LOG']).exists() else []
+def done(kind,name=None):
+ return any(c[:2]==kind and (name is None or name in c) for c in prior)
+def plan(name):return json.loads((Path(os.environ['FAKE_PLAN'])/name).read_text())
+def missing(kind='NoSuchEntity'):
+ print('An error occurred ('+kind+')',file=sys.stderr);sys.exit(1)
 a=sys.argv[1:]
 with open(os.environ['FAKE_AWS_LOG'],'a') as f:f.write(json.dumps(a)+'\\n')
 def value(flag):return a[a.index(flag)+1]
@@ -47,17 +54,39 @@ elif a[:2]==['ec2','describe-instances']:
 elif a[:2]==['iam','get-instance-profile']:
  result={'InstanceProfile':{'Roles':[{'RoleName':'fixture-host'}]}}
 elif a[:2]==['iam','list-attached-role-policies']:
- result={'AttachedPolicies':[{'PolicyArn':'arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore'}]}
+ result={'AttachedPolicies':[] if value('--role-name')=='gh-ecosystem-codex-deploy' else [{'PolicyArn':'arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore'}]}
 elif a[:2]==['iam','get-role-policy']:
- result={'PolicyDocument':{'Version':'2012-10-17','Statement':[]}}
+ name=value('--policy-name')
+ if name=='restricted-deployment':
+  if os.environ.get('FAKE_EXISTING')!='1' and not done(['iam','put-role-policy'],name):missing()
+  document=plan('deployment-policy.json')
+  if os.environ.get('FAKE_DRIFT')=='1':document['Statement'][0]['Action']='s3:*'
+  result={'PolicyDocument':document}
+ elif name=='encrypted-workload-delivery':
+  if not done(['iam','put-role-policy'],name):missing()
+  result={'PolicyDocument':plan('host-delivery-policy.json')}
+ else:result={'PolicyDocument':{'Version':'2012-10-17','Statement':[]}}
 elif a[:2]==['iam','get-role']:
  name=value('--role-name')
+ if name=='gh-ecosystem-codex-deploy':
+  if os.environ.get('FAKE_EXISTING')!='1' and not done(['iam','create-role']):missing()
+  print(json.dumps({'Role':{'MaxSessionDuration':3600,'AssumeRolePolicyDocument':plan('deployment-trust.json')}}));sys.exit(0)
+ if done(['iam','update-assume-role-policy'],name):
+  print(json.dumps({'Role':{'AssumeRolePolicyDocument':plan(name.removeprefix('gh-ecosystem-')+'-trust.json')}}));sys.exit(0)
  principal='arn:aws:iam::123456789012:role/'+('gh-ecosystem-trino-base' if name.endswith('-reader') else 'owner')
  result={'Role':{'AssumeRolePolicyDocument':{'Version':'2012-10-17','Statement':[{'Effect':'Allow','Action':'sts:AssumeRole','Principal':{'AWS':principal}}]}}}
+elif a[:2]==['iam','list-role-policies']:
+ result={'PolicyNames':['restricted-deployment'] if os.environ.get('FAKE_EXISTING')=='1' or done(['iam','put-role-policy'],'restricted-deployment') else []}
+elif a[:2]==['iam','create-role']:
+ if os.environ.get('FAKE_EXISTING')=='1' or done(['iam','create-role']):
+  print('An error occurred (EntityAlreadyExists)',file=sys.stderr);sys.exit(1)
+elif a[:2]==['ssm','get-document']:
+ if not done(['ssm','create-document']):missing('InvalidDocument')
+ result={'Content':json.dumps(plan('ssm-document.json'))}
 print(json.dumps(result))
 ''')
             (root/'aws.cmd').write_text('@"'+sys.executable+'" "'+str(fake)+'" %*\n',encoding='ascii')
-            env=dict(os.environ);env['PATH']=str(root)+os.pathsep+env.get('PATH','');env['FAKE_AWS_LOG']=str(log)
+            env=dict(os.environ);env['PATH']=str(root)+os.pathsep+env.get('PATH','');env['FAKE_AWS_LOG']=str(log);env['FAKE_PLAN']=str(plan);env['FAKE_EXISTING']='1'
             script=Path(__file__).resolve().parents[1]/'src/gh_ecosystem/setup_deployment_identity.ps1'
             completed=subprocess.run([shutil.which('powershell.exe'),'-NoProfile','-File',str(script),
                 '-Phase','Setup','-Runtime',str(runtime),'-Plan',str(plan),'-Approve','CREATE_RESTRICTED_IDENTITY'],
@@ -65,10 +94,23 @@ print(json.dumps(result))
             self.assertEqual(completed.returncode,0,completed.stderr[-2500:])
             calls=[json.loads(line) for line in log.read_text().splitlines()]
             self.assertEqual(sum(c[:2]==['sts','get-caller-identity'] for c in calls),1)
-            self.assertEqual(sum(c[:2]==['iam','update-assume-role-policy'] for c in calls),6)
+            self.assertEqual(sum(c[:2]==['iam','update-assume-role-policy'] for c in calls),4)
             self.assertEqual(sum(c[:2]==['ssm','create-document'] for c in calls),1)
+
+            # A drifted role policy must fail before any additional cloud mutation.
+            prior_count=len(calls);env['FAKE_DRIFT']='1'
+            drift=subprocess.run([shutil.which('powershell.exe'),'-NoProfile','-File',str(script),
+                '-Phase','Setup','-Runtime',str(runtime),'-Plan',str(plan),'-Approve','CREATE_RESTRICTED_IDENTITY'],
+                env=env,capture_output=True,text=True,timeout=45)
+            self.assertNotEqual(drift.returncode,0)
+            self.assertIn('differs',drift.stderr)
+            newcalls=[json.loads(line) for line in log.read_text().splitlines()][prior_count:]
+            self.assertFalse(any(c[1].startswith(('put-','create-','update-','delete-')) for c in newcalls))
+            env.pop('FAKE_DRIFT')
             self.assertTrue(all(c[c.index('--profile')+1]=='gh-owner' for c in calls))
             self.assertIn('Setup complete',completed.stdout)
+            self.assertFalse(any(c[:2]==['iam','create-role'] for c in calls))
+            self.assertFalse(any(c[:2]==['iam','put-role-policy'] and 'restricted-deployment' in c for c in calls))
             # Exercise a pre-existing same-named PowerShell function as well.
             quoted=lambda s:"'"+str(s).replace("'","''")+"'"
             command="function global:aws { throw 'CLI function collision reached' }; & "+quoted(script)+" -Phase Setup -Runtime "+quoted(runtime)+" -Plan "+quoted(plan)+" -Approve CREATE_RESTRICTED_IDENTITY"
@@ -77,8 +119,15 @@ print(json.dumps(result))
                 env=env,capture_output=True,text=True,timeout=45)
             self.assertEqual(collision.returncode,0,collision.stderr[-2500:])
             calls=[json.loads(line) for line in log.read_text().splitlines()]
-            self.assertEqual(sum(c[:2]==['sts','get-caller-identity'] for c in calls),2)
-            self.assertEqual(sum(c[:2]==['ssm','create-document'] for c in calls),2)
+            self.assertEqual(sum(c[:2]==['sts','get-caller-identity'] for c in calls),3)
+            self.assertEqual(sum(c[:2]==['ssm','create-document'] for c in calls),1)
+            log.write_text('');env['FAKE_EXISTING']='0'
+            fresh=subprocess.run([shutil.which('powershell.exe'),'-NoProfile','-File',str(script),
+                '-Phase','Setup','-Runtime',str(runtime),'-Plan',str(plan),'-Approve','CREATE_RESTRICTED_IDENTITY'],
+                env=env,capture_output=True,text=True,timeout=45)
+            self.assertEqual(fresh.returncode,0,fresh.stderr[-2500:])
+            calls=[json.loads(line) for line in log.read_text().splitlines()]
+            self.assertEqual(sum(c[:2]==['iam','create-role'] for c in calls),1)
 
     def test_policy_scopes_command_and_explicitly_limits_polling_action(self):
         a=sec.artifacts(config());p=a['deployment-policy.json']['Statement']
