@@ -255,9 +255,12 @@ aws-secret-requirements: ## list required Secret keys and scope annotations; no 
 test-hardening:
 	$(PY) -m unittest discover -s tests -p 'test_aws_hardening.py' -v
 
-.PHONY: test-hardening backfill
+.PHONY: test-hardening backfill aws-cache
 backfill: ## bounded AWS hour batches; resumes verified checkpoint, stops on expired credentials
 	$(PY) -m gh_ecosystem.aws_hardening --config $(CONFIG) --from $(FROM) --to $(TO)
+
+aws-cache: ## copy verified raw cache and manifest to the pinned scratch volume
+	$(PY) -m gh_ecosystem.aws_hardening cache --source-config "$(SOURCE_CONFIG)" --config "$(CONFIG)"
 
 .PHONY: test-aws-security
 test-aws-security:

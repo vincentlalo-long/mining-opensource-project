@@ -1,8 +1,12 @@
 """Small deployment guards and resumable hourly backfill entrypoint."""
+import argparse
 import copy
 import hashlib
 import json
 import os
+import shutil
+import subprocess
+import tempfile
 import uuid
 from itertools import groupby
 from pathlib import Path
@@ -57,6 +61,92 @@ def save_checkpoint(path, state):
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def migrate_raw_cache(source, destination):
+    from gh_ecosystem.aws_bootstrap import require_ec2
+    from gh_ecosystem.ingest import MANIFEST_COLUMNS, _manifest_writer, read_manifest, sha256_file, write_csv
+    from gh_ecosystem.spark_submit import host_path
+
+    require_ec2()
+    if os.geteuid() != 0:
+        raise ValueError("Raw cache migration requires root on the deployment host")
+    for config in (source, destination):
+        if config["deployment"].get("warehouse_scope") != "main" or config["storage"].get("backend") != "aws_s3":
+            raise ValueError("Raw cache migration requires the main AWS configuration")
+    if source["storage"]["spark_raw_dir"] != destination["storage"]["spark_raw_dir"]:
+        raise ValueError("Raw bucket and prefix differ between cache configurations")
+    scratch = Path(destination["deployment"]["mounts"]["scratch"]).resolve()
+    uuid_output = subprocess.run(
+        ["findmnt", "--mountpoint", str(scratch), "--noheadings", "--output", "UUID"],
+        capture_output=True, text=True, check=True, timeout=10,
+    ).stdout.strip()
+    if uuid_output != destination["bootstrap"]["filesystem_uuids"]["scratch"]:
+        raise ValueError("Scratch volume UUID differs from the reviewed pin")
+    source_dir = host_path(source["storage"]["raw_dir"]).resolve()
+    target_dir = host_path(destination["storage"]["raw_dir"]).resolve()
+    old_manifest = host_path(source["inspection"]["manifest_path"]).resolve()
+    new_manifest = host_path(destination["inspection"]["manifest_path"]).resolve()
+    if (not target_dir.is_relative_to(scratch) or target_dir == scratch or new_manifest.parent != target_dir
+            or target_dir.is_relative_to(source_dir) or source_dir.is_relative_to(target_dir)
+            or old_manifest.parent != source_dir or not old_manifest.is_file()):
+        raise ValueError("Require distinct cache directories, with the destination cache and manifest on scratch")
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    def verified(path, row):
+        return (path.is_file() and not path.is_symlink() and path.stat().st_size == int(row["compressed_bytes"])
+                and sha256_file(path, destination["inspection"]["chunk_bytes"]) == row["sha256"])
+
+    with _manifest_writer(old_manifest.with_name(old_manifest.name + ".pipeline")), \
+            _manifest_writer(new_manifest.with_name(new_manifest.name + ".pipeline")), \
+            _manifest_writer(old_manifest), _manifest_writer(new_manifest):
+        rows = read_manifest(old_manifest)
+        resumed = read_manifest(new_manifest)
+        if any(hour not in rows or row["sha256"] != rows[hour]["sha256"] for hour, row in resumed.items()):
+            raise ValueError("Destination manifest contains newer or different data")
+        pending = []
+        for hour, row in rows.items():
+            if row["status"] != "ok":
+                continue
+            origin, target = (folder / f"{hour}.json.gz" for folder in (source_dir, target_dir))
+            if target.exists() and not verified(target, row):
+                raise ValueError(f"Existing scratch archive does not match the manifest: {hour}")
+            if not target.exists() and origin.exists():
+                pending.append((origin, target, row))
+            if target.exists() or origin.exists():
+                row["local_path"] = str(target)
+        needed = sum(int(row["compressed_bytes"]) for _, _, row in pending)
+        retained = sum(path.stat().st_size for path in target_dir.glob("*.json.gz"))
+        if needed > shutil.disk_usage(target_dir).free or retained + needed > destination["capacity"]["raw_budget_bytes"]:
+            raise ValueError("The cache copy exceeds the scratch capacity or configured raw budget")
+        for origin, target, row in pending:
+            if origin.is_symlink():
+                raise ValueError(f"Cache archive must be a regular file: {origin.name}")
+            with tempfile.NamedTemporaryFile(dir=target_dir, delete=False) as stream:
+                temporary = Path(stream.name)
+            try:
+                shutil.copyfile(origin, temporary)
+                if not verified(temporary, row):
+                    raise ValueError(f"Cache copy does not match the manifest: {origin.name}")
+                temporary.replace(target)
+            finally:
+                temporary.unlink(missing_ok=True)
+        write_csv(new_manifest, MANIFEST_COLUMNS, rows.values())
+    return len(pending)
+
+
+def cache_main():
+    from gh_ecosystem.ingest import load_config
+
+    parser = argparse.ArgumentParser(description="Copy verified AWS raw cache and manifest to pinned scratch")
+    parser.add_argument("--source-config", required=True)
+    parser.add_argument("--config", required=True)
+    args = parser.parse_args()
+    try:
+        count = migrate_raw_cache(load_config(args.source_config), load_config(args.config))
+        print(f"Copied {count} verified archives. The source cache and manifest were retained.")
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        parser.exit(1, f"make aws-cache: {error}\n")
 
 
 def backfill_range(config, config_path, hours, *, check_ttl):
@@ -151,4 +241,11 @@ def main():
             raise ValueError('Refresh ingest session and its expiry before resuming')
     pipeline.main(backfill=partial(backfill_range, check_ttl=ttl))
 
-if __name__=='__main__':main()
+if __name__ == "__main__":
+    import sys
+
+    if sys.argv[1:2] == ["cache"]:
+        del sys.argv[1]
+        cache_main()
+    else:
+        main()
