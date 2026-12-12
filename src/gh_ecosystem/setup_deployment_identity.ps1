@@ -158,9 +158,16 @@ if ($Phase -eq 'Publish') {
     $psi.FileName=(Get-Command openssl).Source
     $psi.Arguments='cms -encrypt -binary -aes-256-cbc -outform DER -out "'+$cipher+'" "'+(Resolve-Path -LiteralPath $Certificate).Path+'"'
     $psi.UseShellExecute=$false;$psi.RedirectStandardInput=$true;$psi.RedirectStandardError=$true;$psi.RedirectStandardOutput=$true
-    $psi.StandardInputEncoding=New-Object System.Text.UTF8Encoding($false)
     $process=[Diagnostics.Process]::Start($psi)
-    $process.StandardInput.Write($plain);$process.StandardInput.Close()
+    # Windows PowerShell 5.1 lacks ProcessStartInfo.StandardInputEncoding.
+    # Send BOM-free UTF-8 bytes without using the default stdin text encoding.
+    $payloadBytes=[Text.Encoding]::UTF8.GetBytes($plain)
+    $inputStream=$process.StandardInput.BaseStream
+    try { $inputStream.Write($payloadBytes,0,$payloadBytes.Length) }
+    finally {
+      $inputStream.Dispose()
+      [Array]::Clear($payloadBytes,0,$payloadBytes.Length)
+    }
     $null=$process.StandardError.ReadToEnd();$process.WaitForExit()
     if ($process.ExitCode -ne 0) { throw 'Workload encryption failed; no plaintext diagnostics emitted' }
     Invoke-GhAws -Arguments @('s3api','put-object','--bucket',$c.infra.bucket_name,'--key','deployment/credentials/workloads.cms','--body',$cipher) | Out-Null

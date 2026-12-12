@@ -16,6 +16,59 @@ def config():
             'bootstrap':{'operator_role_arn':'arn:aws:iam::123456789012:role/owner'}}
 
 class SecurityTests(unittest.TestCase):
+    @unittest.skipUnless(os.name=='nt' and shutil.which('powershell.exe') and shutil.which('openssl'),
+                         'requires Windows PowerShell and OpenSSL')
+    def test_publish_encrypts_utf8_over_stdin_on_windows_powershell(self):
+        repo=Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            cert=root/'delivery.crt';key=root/'delivery.key';cipher=root/'captured.cms'
+            openssl=shutil.which('openssl')
+            openssl_config=root/'openssl.cnf'
+            openssl_config.write_text('[req]\ndistinguished_name=dn\n[dn]\nCN=fixture\n')
+            subprocess.run([openssl,'req','-x509','-newkey','rsa:2048','-nodes','-keyout',str(key),
+                            '-out',str(cert),'-days','1','-subj','/CN=fixture','-config',str(openssl_config)],
+                           check=True,capture_output=True)
+            runtime=root/'runtime.json';runtime.write_text(json.dumps(config()))
+            secrets=root/'secrets.json'
+            bundle=json.loads((repo/'config/aws-secrets.example.yml').read_text())
+            bundle['items'][0]['stringData']['POSTGRES_PASSWORD']='fixture-\u0111\u1eb9p'
+            secrets.write_text(json.dumps(bundle),encoding='utf-8')
+            fake=root/'fake.py'
+            fake.write_text('''import json,os,shutil,sys
+a=sys.argv[1:]
+if a[:2]==['sts','get-caller-identity']:
+ print(json.dumps({'Account':'123456789012','Arn':'arn:aws:sts::123456789012:assumed-role/owner/fixture'}))
+elif a[:2]==['sts','assume-role']:
+ print(json.dumps({'Credentials':{'AccessKeyId':'fixture-access','SecretAccessKey':'fixture-secret','SessionToken':'fixture-token','Expiration':'2099-01-01T00:00:00Z'}}))
+elif a[:2]==['s3api','put-object']:
+ shutil.copyfile(a[a.index('--body')+1],os.environ['FIXTURE_CIPHER']);print('{}')
+else:sys.exit(2)
+''')
+            (root/'aws.cmd').write_text('@"'+sys.executable+'" "'+str(fake)+'" %*\n',encoding='ascii')
+            env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ['PATH'],FIXTURE_CIPHER=str(cipher))
+            q=lambda p:"'"+str(p).replace("'","''")+"'"
+            script=repo/'src/gh_ecosystem/setup_deployment_identity.ps1'
+            command=('$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; '
+                     '$acl=New-Object Security.AccessControl.FileSecurity; '
+                     '$acl.SetOwner($sid); $acl.SetAccessRuleProtection($true,$false); '
+                     '$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,"FullControl","Allow"))); '
+                     'Set-Acl -LiteralPath '+q(secrets)+' -AclObject $acl; & '+q(script)+
+                     ' -Phase Publish -Runtime '+q(runtime)+' -Plan '+q(root)+
+                     ' -Approve PUBLISH_ENCRYPTED_WORKLOADS -BaseSecrets '+q(secrets)+
+                     ' -Certificate '+q(cert)+' -CertificateSha256 (Get-FileHash -LiteralPath '+q(cert)+').Hash')
+            encoded=base64.b64encode(command.encode('utf-16-le')).decode('ascii')
+            result=subprocess.run([shutil.which('powershell.exe'),'-NoProfile','-EncodedCommand',encoded],
+                                  env=env,capture_output=True,text=True,timeout=45)
+            self.assertEqual(result.returncode,0,result.stderr[-2000:])
+            clear=subprocess.check_output([openssl,'cms','-decrypt','-binary','-inform','DER','-in',str(cipher),
+                                           '-recip',str(cert),'-inkey',str(key)])
+            self.assertFalse(clear.startswith(b'\xef\xbb\xbf'))
+            decoded=json.loads(clear.decode('utf-8'))
+            self.assertEqual(decoded['secrets']['items'][0]['stringData']['POSTGRES_PASSWORD'],'fixture-\u0111\u1eb9p')
+            self.assertEqual(decoded['ingest']['AWS_SESSION_TOKEN'],'fixture-token')
+            self.assertNotIn('fixture-token',result.stdout+result.stderr)
+
     @unittest.skipUnless(os.name=='nt' and shutil.which('powershell.exe'), 'requires Windows PowerShell')
     def test_cli_resolution_without_path_uses_standard_user_install_without_execution(self):
         with tempfile.TemporaryDirectory() as directory:
