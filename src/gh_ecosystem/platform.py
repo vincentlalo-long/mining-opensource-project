@@ -515,7 +515,7 @@ def switch_profile(config, name=None, workers=None, *, apply=False, drain=False)
 
     def master_status():
         result = run(target.kubectl("--request-timeout=10s", "exec", f"deploy/{master}",
-                                   "--", "python", "-c", script), capture=True)
+                                   "--", "python3", "-c", script), capture=True)
         info = json.loads(result.stdout)
         if not isinstance(info.get("activeapps"), list) or not isinstance(info.get("workers"), list):
             raise CheckError("Cannot verify applications and workers registered at the Spark master")
