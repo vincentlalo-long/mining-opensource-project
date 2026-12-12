@@ -1,0 +1,122 @@
+{
+  "contract_version": "v1",
+  "source": {
+    "base_url": "https://data.gharchive.org"
+  },
+  "ingestion": {
+    "max_attempts": 3,
+    "retry_initial_seconds": 1,
+    "retry_max_seconds": 8
+  },
+  "storage": {
+    "raw_dir": "data/raw",
+    "buckets": {
+      "raw": "raw",
+      "bronze": "bronze",
+      "silver": "silver",
+      "gold": "gold"
+    },
+    "s3_endpoint": null,
+    "s3_region": "ap-southeast-1",
+    "s3_path_style_access": false,
+    "s3_access_key_env": "AWS_ACCESS_KEY_ID",
+    "s3_secret_key_env": "AWS_SECRET_ACCESS_KEY",
+    "spark_raw_dir": "s3a://REPLACE_BUCKET/raw",
+    "backend": "aws_s3",
+    "raw_input": "pre_staged"
+  },
+  "spark": {
+    "master": "spark://spark-master.gh-demo.svc.cluster.local:7077",
+    "session_timezone": "UTC",
+    "shuffle_partitions": 128,
+    "driver_memory": "4g",
+    "executor_memory": "16g",
+    "executor_cores": 4,
+    "executor_instances": 2,
+    "job_timeout_seconds": 900,
+    "driver_memory_overhead": "2g",
+    "cache_batch_rows": 128,
+    "profile_config": "config/aws-profiles.example.yml",
+    "driver_cores": 2
+  },
+  "iceberg": {
+    "catalog_name": "gh_ecosystem",
+    "catalog_type": "jdbc",
+    "jdbc_uri": "jdbc:postgresql://postgres.gh.svc.cluster.local:5432/gh_demo_catalog",
+    "jdbc_user_env": "ICEBERG_JDBC_USER",
+    "jdbc_password_env": "ICEBERG_JDBC_PASSWORD",
+    "warehouse": null,
+    "file_format": "parquet"
+  },
+  "inspection": {
+    "chunk_bytes": 1048576,
+    "timeout_seconds": 120,
+    "manifest_path": "data/raw/aws_manifest.csv",
+    "fields_path": "results/schema_fields.csv",
+    "event_types_path": "results/event_types.csv",
+    "evidence_path": "results/issue_1_sample.json",
+    "experiments_path": "results/experiments.csv",
+    "contract_path": "src/gh_ecosystem/event_contract_v1.json",
+    "cluster_config_path": "config/contract-cluster.example.yml"
+  },
+  "capacity": {
+    "sample_hours": 24,
+    "planning_days": [
+      1,
+      7,
+      30
+    ],
+    "raw_budget_bytes": 68719476736,
+    "evidence_path": "results/issue_3_capacity.json"
+  },
+  "bronze": {
+    "evidence_path": "results/aws_demo_bronze.json",
+    "trino_url": "http://localhost:8080"
+  },
+  "silver": {
+    "evidence_path": "results/aws_demo_silver.json"
+  },
+  "gold": {
+    "evidence_path": "results/aws_demo_gold.json"
+  },
+  "deployment": {
+    "mode": "aws",
+    "warehouse_scope": "demo",
+    "credential_margin_seconds": 300,
+    "cluster_name": "gh-aws",
+    "kube_context": "k3d-gh-aws",
+    "namespace": "gh-demo",
+    "trino_namespace": "gh",
+    "trino_service": "trino",
+    "trino_deployment": "trino",
+    "trino_catalog": "iceberg_demo",
+    "image_pins": null,
+    "ami_id": null,
+    "mounts": {
+      "state": "/mnt/gh-state",
+      "scratch": "/mnt/gh-scratch"
+    }
+  },
+  "infra": {
+    "account_id": null,
+    "region": "ap-southeast-1",
+    "stack_name": "gh-ecosystem",
+    "instance_type": "m7i.4xlarge",
+    "operator_arn": null,
+    "instance_id": null,
+    "bucket_name": null,
+    "budget_email": null,
+    "admin_cidr": null,
+    "budget_usd": 100,
+    "warning_usd": 75
+  },
+  "worker_experiment": {
+    "source_table": "silver.events",
+    "snapshot_id": null,
+    "expected_workers": 2,
+    "query_id": "daily_repo_activity_and_contributor_hhi_top50_v1",
+    "expected_result_digest": null,
+    "fixture_mode": false,
+    "evidence_dir": "results/aws_worker_runs"
+  }
+}

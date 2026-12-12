@@ -25,6 +25,7 @@ from gh_ecosystem.ingest import EXPERIMENT_COLUMNS, load_config, utc_now
 from gh_ecosystem.partition_experiment import run_partition_experiment
 from gh_ecosystem.scale_experiment import run_scale_experiment
 from gh_ecosystem.spark_submit import host_path
+from gh_ecosystem.worker_experiment import run_worker_experiment
 
 
 EXPERIMENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", re.ASCII)
@@ -308,6 +309,11 @@ def run_storage_scan_experiment(config, config_path):
 
 
 EXPERIMENTS = {
+    "EXP-025": ExperimentSpec(
+        experiment_id="EXP-025",
+        description="Pinned analytical aggregation under an explicitly selected worker profile",
+        runner=run_worker_experiment,
+    ),
     "EXP-001": ExperimentSpec(
         experiment_id="EXP-001",
         description="Raw JSON vs Parquet/Iceberg storage, scan and analytical query benchmark",

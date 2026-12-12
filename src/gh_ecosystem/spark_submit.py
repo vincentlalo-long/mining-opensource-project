@@ -37,6 +37,11 @@ from gh_ecosystem.spark_runtime import (
 record_evidence = record_bronze_evidence
 
 JOB_SPECS = {
+    "exp-025": {
+        "script": "jobs/run_exp_025.py", "runtime_script": "run_exp_025.py",
+        "marker": "EXP_025_RESULT=", "evidence_section": None,
+        "needs_manifest": False, "supports_hour": False, "recorder": None,
+    },
     "demo-reset": {
         "script": "jobs/reset_demo.py", "runtime_script": "reset_demo.py",
         "marker": "DEMO_RESET_RESULT=", "evidence_section": None,
