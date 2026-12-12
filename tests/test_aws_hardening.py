@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from gh_ecosystem import aws_hardening as hard
 
 class HardeningTests(unittest.TestCase):
@@ -18,9 +18,9 @@ class HardeningTests(unittest.TestCase):
     def test_expired_session_never_executes_a_batch(self):
         with tempfile.TemporaryDirectory() as d:
             c={'deployment':{'mode':'aws'},'backfill':{'batch_hours':1,'checkpoint_path':str(Path(d)/'state.json')}}
-            execute=Mock()
-            with self.assertRaises(ValueError):hard.batches(c,'cfg','2024-01-01-0','2024-01-01-0',execute,Mock(side_effect=ValueError('expired')))
-            execute.assert_not_called()
+            with patch('gh_ecosystem.pipeline.prepare_raw') as prepare, self.assertRaisesRegex(ValueError, 'expired'):
+                hard.backfill_range(c, Path('cfg'), ['2024-01-01-0'], check_ttl=Mock(side_effect=ValueError('expired')))
+            prepare.assert_not_called()
     def test_local_digest_does_not_pull_and_all_nodes_are_verified(self):
         image='fixture/image@sha256:'+'a'*64
         calls=[]
@@ -35,12 +35,48 @@ class HardeningTests(unittest.TestCase):
     def test_wrong_local_digest_is_rejected(self):
         with self.assertRaises(ValueError):
             hard.import_image('x@sha256:'+'a'*64,'gh-aws',lambda *a,**k:'[{"RepoDigests":[]}]')
-    def test_batches_checkpoint_only_success_and_resume(self):
-        with tempfile.TemporaryDirectory() as d:
-            cfg={'deployment':{'mode':'aws'},'backfill':{'batch_hours':1,'checkpoint_path':str(Path(d)/'state.json')}}
-            run=Mock(side_effect=[None,RuntimeError('expired')]); ttl=Mock()
-            with self.assertRaises(RuntimeError):hard.batches(cfg,'cfg','2024-01-01-0','2024-01-01-1',run,ttl)
-            self.assertEqual(json.loads(Path(cfg['backfill']['checkpoint_path']).read_text())['completed'],['2024-01-01-0'])
-            run=Mock();hard.batches(cfg,'cfg','2024-01-01-0','2024-01-01-1',run,ttl)
-            self.assertEqual(run.call_count,1)
-            self.assertEqual(ttl.call_count,3)
+    def test_backfill_resumes_bronze_and_curated_without_rebuilding_completed_stages(self):
+        from gh_ecosystem.ingest import MANIFEST_COLUMNS, write_csv
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "state.json"
+            manifest = Path(directory) / "manifest.csv"
+            config = {
+                "deployment": {"mode": "aws"},
+                "inspection": {"manifest_path": str(manifest)},
+                "source": {"base_url": "https://example.test"},
+                "backfill": {"batch_hours": 24, "checkpoint_path": str(checkpoint)},
+            }
+            hours = ["2024-01-01-23", "2024-01-02-0"]
+            rows = {
+                hour: {"hour": hour, "status": "ok", "source_url": f"https://example.test/{hour}.json.gz",
+                       "compressed_bytes": "10", "sha256": "a" * 64, "ingested_at": "now"}
+                for hour in hours
+            }
+            write_csv(manifest, MANIFEST_COLUMNS, rows.values())
+            first = {"table": "catalog.bronze.events", "total_events": 3, "trino_count": 3}
+            second = {"table": first["table"], "total_events": 6, "trino_count": 9}
+            with patch("gh_ecosystem.pipeline.prepare_raw", side_effect=lambda _, batch: [rows[h] for h in batch]) as raw, \
+                    patch("gh_ecosystem.pipeline.build_bronze_range", side_effect=[first, RuntimeError("Bronze failed"), second]), \
+                    patch("gh_ecosystem.pipeline.run_stage", side_effect=[{}, RuntimeError("Gold failed"), {}]) as stage, \
+                    patch("gh_ecosystem.pipeline.record_run") as record:
+                def backfill():
+                    hard.backfill_range(config, Path("cfg"), hours, check_ttl=Mock())
+
+                with self.assertRaisesRegex(RuntimeError, "Bronze failed"):
+                    backfill()
+                self.assertEqual(json.loads(checkpoint.read_text())["bronze"], [first])
+                stage.assert_not_called()
+
+                with self.assertRaisesRegex(RuntimeError, "Gold failed"):
+                    backfill()
+                self.assertEqual(set(json.loads(checkpoint.read_text())["curated"]), {"silver"})
+                record.assert_not_called()
+
+                backfill()
+                backfill()
+                self.assertEqual([call.args[1] for call in raw.call_args_list], [[hours[0]], [hours[1]], [hours[1]]])
+                self.assertEqual([call.args[2] for call in stage.call_args_list], ["silver", "gold", "gold"])
+                self.assertEqual(record.call_args.args[3]["bronze"]["total_events"], 9)
+                record.assert_called_once()
+                self.assertTrue(json.loads(checkpoint.read_text())["complete"])
