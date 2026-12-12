@@ -268,6 +268,8 @@ def main(argv=None):
             raise ValueError("AWS deployment requires the aws_s3 raw backend")
         if target.mode == "aws":
             spark_submit.require_aws_catalog_credentials(config, target)
+        from gh_ecosystem.aws_credentials import admit_raw
+        admit_raw(config)
         if input_mode == "pre_staged" and backend != "aws_s3":
             raise ValueError("Pre-staged input requires the aws_s3 raw backend")
         if input_mode == "download":

@@ -1,5 +1,7 @@
 """Validate immutable S3 raw objects against the verified archive manifest."""
 
+from __future__ import annotations
+
 import base64
 import gzip
 import json
@@ -25,6 +27,7 @@ class S3RawStore:
     prefix: str
     region: str
     timeout_seconds: int
+    expires_at: str | None = None
 
     @classmethod
     def from_config(cls, config):
@@ -43,9 +46,11 @@ class S3RawStore:
         timeout = config["inspection"]["timeout_seconds"]
         if type(timeout) is not int or timeout <= 0:
             raise ValueError("inspection.timeout_seconds must be positive")
-        return cls(uri.netloc, prefix, region, timeout)
+        return cls(uri.netloc, prefix, region, timeout, config.get('backfill',{}).get('ingest_expires_at'))
 
     def request(self, operation, hour, *args):
+        from gh_ecosystem.aws_credentials import ingest_environment
+        env=ingest_environment({'inspection':{'timeout_seconds':self.timeout_seconds},'backfill':{'ingest_expires_at':self.expires_at}})
         parse_hour(hour)
         key = f"{hour}.json.gz"
         if self.prefix:
@@ -53,7 +58,7 @@ class S3RawStore:
         result = subprocess.run(
             ["aws", "s3api", operation, "--bucket", self.bucket, "--key", key,
              "--region", self.region, "--output", "json", "--no-cli-pager", *args],
-            capture_output=True, text=True, timeout=self.timeout_seconds,
+            capture_output=True, text=True, timeout=self.timeout_seconds, env=env,
         )
         if result.returncode == 0:
             return result

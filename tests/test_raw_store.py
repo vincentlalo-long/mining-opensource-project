@@ -12,6 +12,10 @@ from gh_ecosystem import ingest, pipeline, raw_store
 
 class RawStoreTests(unittest.TestCase):
     def setUp(self):
+        guard=patch.dict("os.environ",{k:"fixture" for k in ("AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","AWS_SESSION_TOKEN")},clear=True)
+        guard.start();self.addCleanup(guard.stop)
+        import os
+        os.environ["GH_INGEST_EXPIRES_AT"]="2099-01-01T00:00:00Z"
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name)

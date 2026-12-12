@@ -26,6 +26,7 @@ class BootstrapTests(unittest.TestCase):
             if args[:3]==['git','branch','--show-current']:return 'aws-deployment'
             if args[:3]==['git','rev-parse','HEAD']:return c['bootstrap']['source_revision']
             if args[0]=='findmnt':return c['bootstrap']['filesystem_uuids']['state' if args[2].endswith('state') else 'scratch']
+            if 'jobs' in args:return '{"items":[]}'
             if args[:3]==['k3d','cluster','list']:return '[{"name":"gh-aws"}]'
             if args[-1].startswith('go-template='):
                 return '2099-01-01T00:00:00Z\n10' if 'expires-at' in args[-1] else 'true'

@@ -1,5 +1,51 @@
 # AWS implementation and release plan
 
+## Frozen AWS-014 execution security and owner setup
+
+The implementation below is the fixed project-specific path to bootstrap and the one-hour smoke. Do not add security mechanisms or repeat a comprehensive audit; revisit only actual runtime blockers or critical vulnerabilities. Cloud execution still requires owner approval and credentials. No AWS operation is performed by preparing these files.
+
+AWS raw entrypoints (`make ingest`, `make all`, pre-staged HEAD, PUT/retry) require all three temporary environment credentials and an explicit ingest expiration (`GH_INGEST_EXPIRES_AT` or `backfill.ingest_expires_at`). Every S3 request strips profile/web/container providers, disables IMDS and uses null config/credentials files. Local MinIO behavior is unchanged. This verifies session presence/expiry metadata, not the STS identity without a live request; the owner issues the correct scoped ingest session.
+
+Credential delivery reuses the existing S3 bucket and OpenSSL CMS. The owner encrypts the workload bundle to the EC2 delivery certificate, then uploads only ciphertext to `deployment/credentials/workloads.cms`. The instance role intentionally retains **only GetObject on this exact ciphertext key** after its broad S3 removal gate, in addition to SSM managed permissions. The root-only EC2 private key decrypts the bundle in memory; validated Kubernetes Secrets are stored root-only, and the ingest session is passed only through process environment. No plaintext credentials are placed in SSM parameters, S3 or logs. The owner alone publishes the bundle. A new session bundle plus the same fixed command provides refresh; bootstrap refuses pending drivers before changing Secrets. Preserve original DB/Superset secrets between publications; this is not a password rotation feature.
+
+The Codex policy permits SendCommand only against the existing instance and parameter-free customer document. Polling needs `ssm:GetCommandInvocation` with `Resource: "*"` (region limited), because that API lacks instance-level resource scoping. There is no command-list permission. **Known command IDs for other invocations in this account/region may still be queried by a direct client.** The owner must accept this API limitation or keep polling owner-side. The supplied Poll phase prints only fixed phase/status values and never raw stdout/stderr. Fixed runner output is sanitized at its source. IAM resource scoping does not sandbox root execution: runner, source checkout, pin and runtime configuration must remain root-owned/non-writable by the agent.
+
+Owner execution sequence (all AWS calls below are deferred until explicitly approved):
+
+1. Review/transfer the verified code to a clean root-owned `aws-deployment` checkout at `/opt/gh-ecosystem`. Keep the complete runtime JSON root-owned mode 0600 at `/etc/gh/runtime.yml` and update its source revision. Do not expose gh-owner files to the agent. Use a separate non-admin agent account/environment; profile names alone are not credential isolation.
+2. On EC2 as owner/root, install the fixed runner and generate its delivery key/certificate once:
+
+```bash
+cd /opt/gh-ecosystem
+sudo make aws-runner-install CONFIG=/etc/gh/runtime.yml
+sudo sha256sum /etc/gh/delivery.crt
+```
+
+Transfer **only** `/etc/gh/delivery.crt` to the owner's Windows machine using the existing owner SSM session, preserving bytes. Compare its SHA256 with the EC2 value; never transfer `delivery.key`. No additional transport service is required. Back up existing root-owned runtime/Secrets before a refresh or reinstall; never log their contents. Keep the key and certificate unchanged across refreshes.
+
+3. On Windows, prepare a private full runtime file and base Secret List from the existing examples (owner-only ACLs). Supply stable PostgreSQL/JDBC/Superset values; the script replaces only temporary AWS session fields. Render the plan to a NEW directory offline:
+
+```bash
+make aws-security-plan CONFIG=.local/aws-runtime.yml OUTPUT=.local/security-ready
+```
+
+4. Owner script phases consolidate target/identity preflight, trust backups/constraints, IAM and document setup, workload-session issuance, encryption/publication, fixed command invocation and sanitized polling:
+
+```bash
+make aws-owner-security PHASE=Setup CONFIG=.local/aws-runtime.yml PLAN=.local/security-ready APPROVE=CREATE_RESTRICTED_IDENTITY
+make aws-owner-security PHASE=Publish CONFIG=.local/aws-runtime.yml PLAN=.local/security-ready APPROVE=PUBLISH_ENCRYPTED_WORKLOADS BASE_SECRETS=.local/aws-secrets.yml CERTIFICATE=.local/delivery.crt CERT_SHA256=OWNER_VERIFIED_SHA256
+make aws-owner-security PHASE=Run CONFIG=.local/aws-runtime.yml PLAN=.local/security-ready APPROVE=BOOTSTRAP_AND_ONE_HOUR_SMOKE
+make aws-owner-security PHASE=Poll CONFIG=.local/aws-runtime.yml PLAN=.local/security-ready COMMAND_ID=RETURNED_COMMAND_ID
+```
+
+Setup/Publish use the owner's `gh-owner` profile only in the owner's separate process. Run/Poll require `gh-codex` containing only owner-issued restricted temporary credentials and verify its account/role. Setup aborts on unexpected live trust conditions/principals or existing deployment role; review the saved backups rather than blindly rerunning partial setup. Do not use source_profile=gh-owner or owner credential_process in the agent account. Owner issues the deployment session separately with `sts assume-role --role-arn arn:aws:iam::ACCOUNT:role/gh-ecosystem-codex-deploy --role-session-name codex-deployment --duration-seconds 3600 --profile gh-owner --region ap-southeast-2`; handle the response only in an ACL-protected handoff, never chat or logs.
+
+All role-chain requests use at most 3600 seconds. Publish obtains fresh main/demo writer, Trino-base and ingest sessions without printing them; each returned Expiration is propagated. The fixed command runs bootstrap, `make all` for `2024-01-01-0` only, then `make serve` for that hour. It returns only phase/status. Stop on expiry/failure, reconcile pending driver Jobs, Publish a fresh bundle and rerun the fixed command; input replay remains idempotent. Never start a full-month run through this document. AWS-015 is the later pilot.
+
+Rollback is owner-only and non-destructive: stop issuing commands; retain instance/volumes/data and the saved IAM trust/inline-policy backups in `security-ready/owner-backup-*`. Restore each original `Role.AssumeRolePolicyDocument` with `aws iam update-assume-role-policy`; restore the backed-up instance `PolicyDocument` with `aws iam put-role-policy` if a separately approved broad-policy removal broke a dependency. Do not delete roles/documents or data automatically. For failed credential refresh, reuse the original DB/Superset values with freshly issued sessions, not expired session backups. Reinstall only the previously reviewed runner/source/config pin after owner review. Setup deliberately leaves the original broad instance bucket policy in place until actual data-path and SSM tests pass; its later removal needs separate approval and IaC reconciliation, preserving the narrow ciphertext GetObject grant and SSM managed policy.
+
+Deferred runtime checks: owner setup under real IAM, delivery certificate/ACL handling, encrypted upload/decrypt, Kubernetes rollout and node images, actual S3/Trino identities, session rollover, denied cross-scope access, command polling and the one-hour end-to-end result. These are AWS-014 cloud validation, not another local security project.
+
 ## AWS-014 hardening reconciliation (Sydney)
 
 The approved deployed region is `ap-southeast-2`. Do not migrate or recreate the existing stack in Singapore. AWS-014 remains partially complete until cloud runtime validation; AWS-015 remains the pilot. No automatic push, AWS call, infrastructure update or bootstrap apply is authorized by local implementation work.

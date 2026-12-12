@@ -199,6 +199,8 @@ def _is_transient(error):
 
 
 def acquire_sample(config, hour, *, max_bytes=None):
+    from gh_ecosystem.aws_credentials import admit_raw
+    admit_raw(config)
     """Return a verified raw file, its manifest row, timing, and cache status."""
     inspected = config["inspection"]
     retry = config.get("ingestion", {})

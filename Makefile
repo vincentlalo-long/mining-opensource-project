@@ -258,3 +258,18 @@ test-hardening:
 .PHONY: test-hardening backfill
 backfill: ## bounded AWS hour batches; resumes verified checkpoint, stops on expired credentials
 	$(PY) -m gh_ecosystem.aws_hardening --config $(CONFIG) --from $(FROM) --to $(TO)
+
+.PHONY: test-aws-security
+test-aws-security:
+	$(PY) -m unittest discover -s tests -p 'test_aws_credentials.py' -v
+	$(PY) -m unittest discover -s tests -p 'test_deployment_security.py' -v
+
+.PHONY: aws-security-plan aws-runner-install aws-owner-security
+aws-security-plan: ## render IAM and restricted SSM proposal offline; OUTPUT must be a new private directory
+	$(PY) -m gh_ecosystem.deployment_security render --config "$(CONFIG)" --output "$(OUTPUT)"
+
+aws-runner-install: ## owner-only EC2 installation; root checkout/config required, never invoked automatically
+	$(PY) -m gh_ecosystem.deployment_security install --config "$(CONFIG)"
+
+aws-owner-security: ## owner-only explicit phase and approval gate; never invokes through Codex automatically
+	powershell.exe -NoProfile -File src/gh_ecosystem/setup_deployment_identity.ps1 -Phase "$(PHASE)" -Runtime "$(CONFIG)" -Plan "$(PLAN)" $(if $(APPROVE),-Approve "$(APPROVE)",) $(if $(BASE_SECRETS),-BaseSecrets "$(BASE_SECRETS)",) $(if $(CERTIFICATE),-Certificate "$(CERTIFICATE)",) $(if $(CERT_SHA256),-CertificateSha256 "$(CERT_SHA256)",) $(if $(COMMAND_ID),-CommandId "$(COMMAND_ID)",)

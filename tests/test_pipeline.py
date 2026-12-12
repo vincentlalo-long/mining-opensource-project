@@ -182,6 +182,7 @@ class PipelineTests(unittest.TestCase):
 
                 rows = [{"hour": "2024-01-01-0", "status": "ok"}]
                 with patch("gh_ecosystem.pipeline.load_config", return_value=config), \
+                        patch.dict('os.environ',{'AWS_ACCESS_KEY_ID':'fixture','AWS_SECRET_ACCESS_KEY':'fixture','AWS_SESSION_TOKEN':'fixture','GH_INGEST_EXPIRES_AT':'2099-01-01T00:00:00Z'},clear=True), \
                         patch("subprocess.run", side_effect=kubectl), \
                         patch("gh_ecosystem.pipeline.load_staged_rows", return_value=rows) as stage, \
                         patch("gh_ecosystem.pipeline.submit_job", return_value={"total_events": 1}) as submit, \

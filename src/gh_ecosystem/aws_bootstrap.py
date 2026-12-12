@@ -196,6 +196,9 @@ def apply(config, secret_file=None):
         if not any(c['name']==target.cluster_name for c in clusters):
             run(['k3d','cluster','create','--config','-'],data=json.dumps(plan['k3d']))
         target.require_active_context()
+        # Refresh must not rotate worker credentials beneath an active/pending driver.
+        pending=json.loads(_kube(target,'get','jobs','-A','-o','json'))['items']
+        platform.check_profile_switch(target,pending,[])
         objects=manifests(config)
         namespaces=[o for o in objects if o['kind']=='Namespace']
         _kube(target,'apply','-f','-',data=json.dumps({'apiVersion':'v1','kind':'List','items':namespaces}))
