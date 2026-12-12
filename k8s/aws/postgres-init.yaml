@@ -19,6 +19,15 @@ data:
     WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = roles.name)
     \gexec
 
+    SELECT format('ALTER ROLE %I PASSWORD %L', name, password)
+    FROM (VALUES
+      ('gh_main_writer', :'main_writer_password'),
+      ('gh_main_reader', :'main_reader_password'),
+      ('gh_demo_writer', :'demo_writer_password'),
+      ('gh_demo_reader', :'demo_reader_password')
+    ) AS roles(name, password)
+    \gexec
+
     SELECT 'CREATE DATABASE gh_main_catalog OWNER gh_main_writer'
     WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'gh_main_catalog')
     \gexec

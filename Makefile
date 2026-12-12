@@ -231,3 +231,23 @@ test-demo-spark: ## verify catalog-only reset with a tiny isolated Spark fixture
 .PHONY: test-workers-spark
 test-workers-spark: ## verify pinned Iceberg reads and query digest with mocked worker topology
 	WORKER_SPARK_TEST=1 $(PY) -m unittest discover -s tests -p 'test_worker_experiment_spark.py' -v
+
+test-bootstrap: ## verify AWS bootstrap offline
+	$(PY) -m unittest discover -s tests -p 'test_aws_bootstrap.py' -v
+	$(PY) -m unittest discover -s tests -p 'test_aws_host.py' -v
+
+.PHONY: test-bootstrap aws-bootstrap aws-host aws-host-script aws-iam-policies aws-secret-requirements
+aws-bootstrap: ## render stack; APPLY=1 deploys only on verified EC2, SECRET_FILE is private
+	@$(PY) -m gh_ecosystem.aws_bootstrap --config $(CONFIG) $(if $(SECRET_FILE),--secret-file $(SECRET_FILE),) $(if $(filter 1,$(APPLY)),apply,render)
+
+aws-host: ## render host installer; APPLY=1 executes only on EC2
+	@$(PY) -m gh_ecosystem.aws_bootstrap --config $(CONFIG) $(if $(filter 1,$(APPLY)),host-apply,host)
+
+aws-host-script: ## render the pinned EC2 host installer; does not execute it
+	@$(PY) -m gh_ecosystem.aws_bootstrap --config $(CONFIG) host
+
+aws-iam-policies: ## render scoped IAM policy/trust documents without AWS access
+	@$(PY) -m gh_ecosystem.aws_bootstrap --config $(CONFIG) iam
+
+aws-secret-requirements: ## list required Secret keys and scope annotations; no secret values
+	@$(PY) -m gh_ecosystem.aws_bootstrap --config $(CONFIG) secrets

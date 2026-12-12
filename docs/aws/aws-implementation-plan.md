@@ -93,7 +93,42 @@ Runtime files are private, environment-specific deliverables. Example configs de
 
 `load_config` reads one complete JSON-compatible YAML file and does not merge overlays. `config/aws.example.yml` is an infrastructure/reference fragment. Use the complete pipeline/demo/experiment examples as the shape of private runtime files. Set the S3 endpoint to null for AWS, set real raw/scoped warehouse URIs, choose matching worker/profile settings and supply image/AMI pins. The infrastructure template currently provisions one bucket and a host role; scoped writer/reader roles, immutable raw and denied cross-scope permissions still need AWS-014 provisioning and real verification. Inbound is closed by default, with optional explicit AdminCidr access.
 
-Local implementation verification does not establish deployability: actual AWS bootstrap remains incomplete until the authorized AWS-014 work above is completed. Resolve these implementation gaps before spending on EC2.
+The AWS-014 local bootstrap implementation below supersedes the earlier render-only limitation. Cloud acceptance remains pending; offline rendering and mocks do not establish actual deployment success.
+
+### AWS-014 minimum bootstrap implementation and owner procedure
+
+The implementation uses `make aws-host`, `make aws-iam-policies` and `make aws-bootstrap`. Existing `make up` remains the legacy infrastructure renderer; use the explicit bootstrap target for AWS services. Do not run these apply commands until provisioning/spend is separately authorized. No resources were provisioned during implementation.
+
+Prepare a root-owned checkout of `aws-deployment` at the reviewed commit on Ubuntu 22.04/24.04 x86_64 EC2. Copy `config/aws-bootstrap.example.yml` to a private complete config, and `config/aws-secrets.example.yml` to a private mode-0600 file outside Git. Examples contain nulls, never real credentials. `load_config` does not merge files. Required values:
+
+- Account, region, bucket, reviewed AMI, exact source_revision, all deployment mounts and image digest pins (Spark, Superset, k3s, PostgreSQL and Trino).
+- Raw S3 prefix, distinct main/demo warehouse roots, main pipeline warehouse, approved operator role, dedicated Trino base role and separate main/demo reader role ARNs. Provision the generated policies/trust and bucket policy under owner review. The Trino base role must have only reader-role assumption, no direct S3/writer permissions; never supply host/writer credentials to Trino. Existing host role is broad and must not be used for pod sessions.
+- Pinned Ubuntu docker.io package version; approved versioned download URLs and SHA-256 values for k3d, kubectl and AWS CLI v2. Owner must verify package/artifact availability; no downloads were performed locally.
+- Exact state/scratch filesystem UUIDs. CloudFormation no longer selects or formats attached devices by size. Owner must inspect the returned EBS volume IDs and NVMe identities, explicitly initialize only newly created blank volumes when approved, and record their ext4 UUIDs. The installer refuses unknown, nonempty or mismatched mounts and never formats data.
+- PostgreSQL administrator credentials; distinct main/demo writer and reader passwords; stable Superset key/admin password; short-lived scoped S3 writer sessions and a reader-only Trino base session. Fill all required Secret keys/scope/expiry annotations. Writer usernames must be gh_main_writer/gh_demo_writer and passwords must match catalog initialization; reader passwords must match Trino. Session TTL must exceed job timeout plus margin. Never commit these files or emit their values.
+
+Offline review (valid, completed config required; no AWS calls):
+
+```bash
+make aws-host CONFIG=.local/aws-runtime.yml > .local/aws-host.sh
+make aws-iam-policies CONFIG=.local/aws-runtime.yml > .local/aws-iam.json
+make aws-secret-requirements CONFIG=.local/aws-runtime.yml
+make aws-bootstrap CONFIG=.local/aws-runtime.yml > .local/aws-stack.json
+make test-bootstrap PY=python
+make check PY=python
+```
+
+After separate authorization, provisioning and explicit filesystem preparation, run from that root-owned checkout/root shell on EC2:
+
+```bash
+make aws-host CONFIG=.local/aws-runtime.yml APPLY=1
+make aws-bootstrap CONFIG=.local/aws-runtime.yml SECRET_FILE=.local/aws-secrets.yml APPLY=1
+make all CONFIG=.local/aws-runtime.yml FROM=2024-01-01-0 TO=2024-01-01-0
+make serve CONFIG=.local/aws-runtime.yml SMOKE_HOUR=2024-01-01-0
+# Repeat the same smoke, check raw checksum and Bronze/Silver/Gold counts/digests.
+```
+
+Bootstrap verifies branch/commit, EBS UUID mounts and Secret completeness, initializes retained PostgreSQL and catalog grants, starts the main Master/two workers, creates an idle demo pool, connects both read-only Trino catalogs and persistent Superset, and waits for service rollouts. Main/demo pools must not run simultaneously; use the existing admitted profile switch after drain for demo. No real Secrets are included in render output. Credential rotation requires updating the private Secret file and reapplying; Trino/worker revisions trigger new pods. Restart, restore, denied cross-scope writes, actual IAM policy acceptance, worker registration, dashboard health and end-to-end cloud smoke remain mandatory AWS-014 acceptance. Do not mark it DONE until those pass. On failure preserve EBS/S3/catalog state, inspect only the scoped resources, and stop the verified EC2 under the existing owner-approved lifecycle procedure.
 
 ## AWS-015 - Basic cloud pilot
 

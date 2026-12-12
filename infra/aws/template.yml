@@ -303,30 +303,11 @@ Resources:
               '$3 == "disk" && $2 >= want * 0.95 && $2 <= want * 1.05 { print "/dev/" $1; exit }'
           }
 
-          mount_volume() {
-            local gib="$1" target="$2" device="" uuid=""
-            for _ in $(seq 1 90); do
-              device="$(device_for_size "$((gib * 1024 * 1024 * 1024))")"
-              [ -n "$device" ] && break
-              sleep 2
-            done
-            if [ -z "$device" ]; then
-              echo "Volume for $target was not attached" >&2
-              exit 1
-            fi
-            if ! blkid "$device" >/dev/null 2>&1; then
-              mkfs.ext4 -F "$device"
-            fi
-            uuid="$(blkid -s UUID -o value "$device")"
-            if ! grep -q "$uuid" /etc/fstab; then
-              echo "UUID=$uuid $target ext4 defaults,nofail 0 2" >> /etc/fstab
-            fi
-            mount "$target"
-          }
-
-          mount_volume 20 /mnt/gh-state
-          mount_volume 240 /mnt/gh-scratch
+          # Filesystems must be initialized and UUID-pinned explicitly by the owner.
+          # Never select or format an attached device by its capacity.
+          mkdir -p /mnt/gh-state /mnt/gh-scratch
           chmod 0750 /mnt/gh-state /mnt/gh-scratch
+          echo 'Use the reviewed UUID-pinned host bootstrap after attachment.'
 
   StateVolume:
     Type: AWS::EC2::Volume

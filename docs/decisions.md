@@ -195,3 +195,9 @@ Giữ lịch sử main cục bộ, không tự tạo nhánh hoặc push. Sau AWS
 Nghiệm thu cục bộ dùng bộ unit test không mạng, cấu hình render offline và fixture Spark nhỏ. Kiểm tra reset JDBC dùng PostgreSQL cùng kho tệp cục bộ để xác nhận DROP không PURGE giữ nguyên tệp; không coi đây là bằng chứng IAM hoặc S3 thật. Các cấu hình pipeline, demo và thí nghiệm phải là tệp đầy đủ vì load_config không merge overlay; ví dụ giữ giá trị chưa biết ở null để chặn chạy nhầm.
 
 Kiểm toán mã xác nhận make up ở chế độ AWS chỉ render, doctor hiện dành cho local. Bootstrap host/cụm/dịch vụ, gắn PV/PVC EBS, Secrets/catalog và IAM theo scope còn thiếu; phải hoàn thiện, review trên aws-deployment trong AWS-014 trước khi chi tiền. Template hiện dùng một bucket với các prefix raw/main/demo và host role; không suy diễn rằng đã có quyền reader/writer riêng hay raw bất biến ở cấp policy. Chỉ thực hiện cloud sau phê duyệt của chủ dự án.
+
+## D-031 — Bootstrap AWS tối thiểu, kiểm chứng offline trước khi cấp tài nguyên
+
+AWS-014 bổ sung các target Make render host installer, policy IAM, yêu cầu Secret và manifest dịch vụ; apply chỉ chạy trên EC2 với đúng nhánh, commit và UUID filesystem. Giữ PV/PVC state theo Retain, PostgreSQL catalog riêng, hai worker main và pool demo tắt mặc định, Trino đọc hai catalog và Superset lưu state. Không format hay chọn EBS theo dung lượng; chủ dự án xác minh volume mới và chuẩn bị filesystem theo phê duyệt riêng.
+
+Secret thật chỉ nằm trong tệp private hoặc Kubernetes; các template công khai chứa null. Trino nhận session base riêng chỉ assume reader role, không nhận quyền host/writer và không fallback IMDS. Policy chỉ được sinh offline, quyền thật và cloud smoke chưa kiểm chứng. Theo chỉ dẫn giới hạn quota mới, chỉ chạy test bị ảnh hưởng và tự review một lượt; AWS-014 giữ trạng thái hoàn thành một phần đến khi nghiệm thu cloud. Không gọi AWS, cấp tài nguyên, push hay merge trong bước này.
