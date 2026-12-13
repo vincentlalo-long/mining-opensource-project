@@ -3,9 +3,12 @@
 import argparse
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import time
 from dataclasses import replace
+from pathlib import Path
 
 from gh_ecosystem.deployment import resolve_target
 from gh_ecosystem.ingest import load_config
@@ -13,6 +16,12 @@ from gh_ecosystem.ingest import load_config
 
 SUPERSET_PORT = 8088
 FORWARD_UNIT = "gh-superset-port-forward.service"
+BOOT_RECOVER_UNIT = "gh-aws-boot-recover.service"
+BOOT_RECOVER_UNIT_PATH = Path("/etc/systemd/system") / BOOT_RECOVER_UNIT
+_TLS_MISMATCH_MARKERS = (
+    "x509: certificate is valid for",
+    "tls: failed to verify certificate",
+)
 
 
 def port_number(value):
@@ -54,9 +63,123 @@ def start_host_forward(target):
     )
 
 
+def _is_tls_cert_mismatch(text):
+    return any(marker in (text or "") for marker in _TLS_MISMATCH_MARKERS)
+
+
+def _kubectl_base(target, kubectl):
+    command = [kubectl]
+    if target.kube_context:
+        command.extend(("--context", target.kube_context))
+    return command
+
+
+def _wait_for_nodes(target, kubectl, timeout_seconds):
+    deadline = time.monotonic() + timeout_seconds
+    command = [*_kubectl_base(target, kubectl), "get", "nodes", "-o", "jsonpath={.items[*].metadata.name}"]
+    last_error = ""
+    while True:
+        result = subprocess.run(command, text=True, capture_output=True, timeout=15, check=False)
+        nodes = [name for name in (result.stdout or "").split() if name]
+        if result.returncode == 0 and nodes:
+            return nodes
+        last_error = (result.stderr or result.stdout or "").strip()
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Timed out waiting for Kubernetes nodes: {last_error}")
+        time.sleep(3)
+
+
+def recover_host(target, *, timeout_seconds=120):
+    """Refresh any k3d node with a stale kubelet TLS cert after EC2 reboot, then start port-forward."""
+    from gh_ecosystem.aws_bootstrap import require_ec2
+
+    require_ec2()
+    if target.mode != "aws" or os.geteuid() != 0:
+        raise ValueError("Host boot recovery requires root and the AWS runtime config on EC2")
+    kubectl = shutil.which("kubectl")
+    docker = shutil.which("docker")
+    if kubectl is None or docker is None:
+        raise ValueError("kubectl and docker are required for host boot recovery")
+
+    nodes = _wait_for_nodes(target, kubectl, timeout_seconds)
+    target.require_active_context()
+
+    restarted = []
+    base = _kubectl_base(target, kubectl)
+    for node in nodes:
+        probe = subprocess.run(
+            [*base, "get", "--raw", f"/api/v1/nodes/{node}/proxy/healthz"],
+            text=True, capture_output=True, timeout=15, check=False,
+        )
+        if probe.returncode != 0 and _is_tls_cert_mismatch((probe.stderr or "") + (probe.stdout or "")):
+            print(f"Refreshing stale kubelet TLS certificate on {node}...")
+            subprocess.run([docker, "restart", node], check=True, timeout=60)
+            restarted.append(node)
+
+    if restarted:
+        _wait_for_nodes(target, kubectl, timeout_seconds)
+        for deploy in ("deploy/postgres", "deploy/superset"):
+            subprocess.run(
+                target.kubectl("rollout", "status", deploy, "--timeout=180s", serving=True),
+                check=True, timeout=190,
+            )
+        for node in restarted:
+            verify = subprocess.run(
+                [*base, "get", "--raw", f"/api/v1/nodes/{node}/proxy/healthz"],
+                text=True, capture_output=True, timeout=15, check=False,
+            )
+            if verify.returncode != 0:
+                detail = (verify.stderr or verify.stdout or "").strip()
+                raise RuntimeError(f"Node {node} kubelet healthz still failing after restart: {detail}")
+
+    start_host_forward(target)
+    return restarted
+
+
+def render_boot_recovery_unit(config_path, *, repo_dir, kubeconfig):
+    config_text = shlex.quote(str(config_path))
+    repo_text = str(repo_dir)
+    kubeconfig_text = str(kubeconfig)
+    return (
+        "[Unit]\n"
+        "Description=Recover k3d node TLS certificates and Superset port-forward after EC2 boot\n"
+        "After=docker.service network-online.target\n"
+        "Wants=network-online.target\n\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        "TimeoutStartSec=300\n"
+        f"Environment=KUBECONFIG={kubeconfig_text}\n"
+        f"WorkingDirectory={repo_text}\n"
+        f"ExecStart=/usr/bin/make dashboard-recover CONFIG={config_text}\n\n"
+        "[Install]\n"
+        "WantedBy=multi-user.target\n"
+    )
+
+
+def enable_boot_recovery(target, config_path, *, repo_dir=None, kubeconfig=None):
+    from gh_ecosystem.aws_bootstrap import require_ec2
+
+    require_ec2()
+    if target.mode != "aws" or os.geteuid() != 0:
+        raise ValueError("Enabling boot recovery requires root and the AWS runtime config on EC2")
+    resolved_config = Path(config_path).resolve()
+    if not resolved_config.is_file():
+        raise ValueError(f"Config file not found: {resolved_config}")
+    resolved_repo = Path(repo_dir).resolve() if repo_dir else Path(__file__).resolve().parents[2]
+    resolved_kubeconfig = kubeconfig or os.environ.get("KUBECONFIG") or "/root/.kube/config"
+    unit_text = render_boot_recovery_unit(
+        resolved_config, repo_dir=resolved_repo, kubeconfig=resolved_kubeconfig,
+    )
+    BOOT_RECOVER_UNIT_PATH.write_text(unit_text, encoding="utf-8")
+    BOOT_RECOVER_UNIT_PATH.chmod(0o644)
+    subprocess.run(["systemctl", "daemon-reload"], check=True, timeout=15)
+    subprocess.run(["systemctl", "enable", BOOT_RECOVER_UNIT], check=True, timeout=15)
+    print(f"Enabled {BOOT_RECOVER_UNIT} ({BOOT_RECOVER_UNIT_PATH})")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("local", "ssm", "host"))
+    parser.add_argument("mode", choices=("local", "ssm", "host", "recover", "enable-boot"))
     parser.add_argument("--config", default="config/dev.yml")
     parser.add_argument("--port", type=port_number, default=SUPERSET_PORT)
     parser.add_argument("--instance-id", default="")
@@ -81,13 +204,19 @@ def main():
         if args.mode == "host":
             start_host_forward(target)
             return 0
+        if args.mode == "recover":
+            recover_host(target)
+            return 0
+        if args.mode == "enable-boot":
+            enable_boot_recovery(target, args.config)
+            return 0
         if target.mode != "local":
             raise ValueError("Use DASHBOARD_MODE=ssm to reach the AWS dashboard from a laptop")
         target = replace(target, kube_context=f"k3d-{target.cluster_name}")
         return subprocess.call(forward_command(target, args.port))
     except KeyboardInterrupt:
         return 130
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
         parser.exit(1, f"Dashboard access failed: {error}\n")
 
 

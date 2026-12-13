@@ -126,6 +126,13 @@ For the AWS deployment, start the loopback forwarder from the EC2 checkout after
 sudo env KUBECONFIG=/root/gh-kubeconfig.yaml make dashboard-host CONFIG=/etc/gh/runtime-long-run.yml
 ```
 
+To automatically refresh stale k3d node kubelet TLS certificates (when Docker reassigns bridge IPs after an EC2 stop/start) and restart the loopback forwarder on boot:
+
+```bash
+sudo env KUBECONFIG=/root/gh-kubeconfig.yaml make dashboard-boot-enable CONFIG=/etc/gh/runtime-long-run.yml
+sudo env KUBECONFIG=/root/gh-kubeconfig.yaml make dashboard-recover CONFIG=/etc/gh/runtime-long-run.yml
+```
+
 On your laptop, keep this tunnel open while using the dashboard. Install the AWS CLI and Session Manager plugin first. Use `PY=python` on Windows if your Python executable is named `python`.
 
 ```powershell

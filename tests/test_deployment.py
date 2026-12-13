@@ -5,7 +5,7 @@ from contextlib import nullcontext, redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from gh_ecosystem import deployment, fault, pipeline, platform, serving, spark_submit
+from gh_ecosystem import dashboard_access, deployment, fault, pipeline, platform, serving, spark_submit
 
 
 def config(**overrides):
@@ -254,3 +254,40 @@ class WorkerProfileTests(unittest.TestCase):
             with self.assertRaisesRegex(platform.CheckError, "Drain all old"):
                 platform.switch_profile("fixture.yml", apply=True)
         self.assertTrue(all("apply" not in entry.args[0] for entry in command.call_args_list))
+
+
+class DashboardBootRecoveryTests(unittest.TestCase):
+    def test_recover_host_restarts_only_nodes_with_tls_cert_mismatch(self):
+        target = deployment.resolve_target(config(namespace="gh", trino_catalog="iceberg"))
+        responses = [
+            SimpleNamespace(returncode=0, stdout="k3d-gh-aws-server-0 k3d-gh-aws-agent-0", stderr=""),
+            SimpleNamespace(returncode=1, stdout="", stderr="x509: certificate is valid for 172.18.0.3, not 172.18.0.2"),
+            SimpleNamespace(returncode=0, stdout="", stderr=""),  # docker restart k3d-gh-aws-server-0
+            SimpleNamespace(returncode=0, stdout="ok", stderr=""),  # agent-0 healthy
+            SimpleNamespace(returncode=0, stdout="k3d-gh-aws-server-0 k3d-gh-aws-agent-0", stderr=""),
+            SimpleNamespace(returncode=0, stdout="", stderr=""),  # rollout postgres
+            SimpleNamespace(returncode=0, stdout="", stderr=""),  # rollout superset
+            SimpleNamespace(returncode=0, stdout="ok", stderr=""),  # re-verify server-0
+        ]
+        with patch("gh_ecosystem.aws_bootstrap.require_ec2"), \
+                patch.object(dashboard_access.os, "geteuid", return_value=0, create=True), \
+                patch.object(dashboard_access.shutil, "which", side_effect=["kubectl", "docker"]), \
+                patch.object(deployment.DeploymentTarget, "require_active_context"), \
+                patch.object(dashboard_access.subprocess, "run", side_effect=responses) as run, \
+                patch.object(dashboard_access, "start_host_forward") as start_fwd, \
+                redirect_stdout(io.StringIO()):
+            restarted = dashboard_access.recover_host(target)
+        self.assertEqual(restarted, ["k3d-gh-aws-server-0"])
+        self.assertEqual(run.call_args_list[2].args[0], ["docker", "restart", "k3d-gh-aws-server-0"])
+        start_fwd.assert_called_once_with(target)
+
+    def test_render_boot_recovery_unit_uses_make_entrypoint_and_docker_ordering(self):
+        unit = dashboard_access.render_boot_recovery_unit(
+            "/etc/gh/runtime-long-run.yml",
+            repo_dir="/opt/gh-ecosystem",
+            kubeconfig="/root/gh-kubeconfig.yaml",
+        )
+        self.assertIn("After=docker.service network-online.target", unit)
+        self.assertIn("Environment=KUBECONFIG=/root/gh-kubeconfig.yaml", unit)
+        self.assertIn("WorkingDirectory=/opt/gh-ecosystem", unit)
+        self.assertIn("ExecStart=/usr/bin/make dashboard-recover CONFIG=/etc/gh/runtime-long-run.yml", unit)
