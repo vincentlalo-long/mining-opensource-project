@@ -133,6 +133,48 @@ sudo env KUBECONFIG=/root/gh-kubeconfig.yaml make dashboard-boot-enable CONFIG=/
 sudo env KUBECONFIG=/root/gh-kubeconfig.yaml make dashboard-recover CONFIG=/etc/gh/runtime-long-run.yml
 ```
 
+### AWS Cloud Reproducibility (`k3d-gh-aws` on EC2 + S3)
+
+All cloud resources, pipeline stages, isolated demo runs, and experiments are reproducible through `make` using `config/aws-*.example.yml` (copied and filled in with your account/bucket/EC2 settings):
+
+1. **Preflight, Infrastructure & Host Bootstrap:**
+   ```bash
+   make aws-preflight CONFIG=config/aws-pipeline.example.yml
+   make aws-plan CONFIG=config/aws-bootstrap.example.yml
+   make aws-apply CHANGE_SET=gh-ecosystem-review CONFIG=config/aws-bootstrap.example.yml
+   make aws-bootstrap CONFIG=config/aws-bootstrap.example.yml
+   ```
+2. **Full Pipeline & Serving (`gh` namespace / `iceberg` catalog):**
+   ```bash
+   make all FROM=2024-01-01-0 TO=2024-01-31-23 CONFIG=/etc/gh/runtime-long-run.yml
+   make serve CONFIG=/etc/gh/runtime-long-run.yml SMOKE_HOUR=2024-01-01-0
+   ```
+3. **Boot Auto-Recovery & Browser Dashboard Access (after any EC2 stop/start):**
+   - Enable once on EC2 (automatically refreshes stale k3d kubelet TLS certs after Docker IP reassignment and starts `gh-superset-port-forward.service` on `127.0.0.1:8088`):
+     ```bash
+     sudo env KUBECONFIG=/root/gh-kubeconfig.yaml make dashboard-boot-enable CONFIG=/etc/gh/runtime-long-run.yml
+     ```
+   - To start the stopped EC2 and open Superset in a browser from Windows PowerShell (or via AWS Console → EC2 → Instances → select instance → **Instance state → Start instance**, wait ~2 minutes):
+     ```powershell
+     aws login --profile gh-project --region ap-southeast-2
+     aws ec2 start-instances --instance-ids <instance-id> --profile gh-project --region ap-southeast-2
+     # Wait ~2 minutes for gh-aws-boot-recover.service, then open the SSM tunnel:
+     aws ssm start-session --target <instance-id> --region ap-southeast-2 --profile gh-project --document-name AWS-StartPortForwardingSession --parameters "portNumber=8088,localPortNumber=8088"
+     ```
+   - Open `http://localhost:8088/superset/dashboard/gh-ecosystem-mandatory-analytics/` in your browser (sign in as `admin`).
+4. **Isolated Live Demo (`gh-demo` namespace / `iceberg_demo` catalog):**
+   ```bash
+   sudo env KUBECONFIG=/root/gh-kubeconfig.yaml make demo-reset CONFIG=/etc/gh/runtime-demo-hour.yml APPLY=1
+   sudo env KUBECONFIG=/root/gh-kubeconfig.yaml make demo-run CONFIG=/etc/gh/runtime-demo-hour.yml FROM=2024-01-01-0 TO=2024-01-01-0
+   ```
+5. **Experiments & Fault Recovery (`results/experiments.csv`):**
+   ```bash
+   make exp EXP=EXP-001 CONFIG=config/dev.yml
+   make exp EXP=EXP-022 CONFIG=config/contract-cluster.example.yml
+   make exp EXP=EXP-023 CONFIG=config/exp-023-cluster.example.yml
+   sudo env KUBECONFIG=/root/gh-kubeconfig.yaml make fault CONFIG=/etc/gh/runtime-fault-demo.yml
+   ```
+
 On your laptop, keep this tunnel open while using the dashboard. Install the AWS CLI and Session Manager plugin first. Use `PY=python` on Windows if your Python executable is named `python`.
 
 ```powershell
