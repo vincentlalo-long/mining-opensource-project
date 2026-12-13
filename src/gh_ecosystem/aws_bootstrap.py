@@ -142,7 +142,7 @@ def manifests(config):
         objects.append(worker)
     catalogs=_configmap_yaml(Path('k8s/aws/trino-catalogs.yaml'))
     objects.append(meta('ConfigMap','gh-aws-trino-catalogs','gh',data=catalogs))
-    settings={'config.properties':'coordinator=true\nnode-scheduler.include-coordinator=true\nhttp-server.http.port=8080\ndiscovery.uri=http://trino:8080\nquery.max-memory=2GB\nquery.max-memory-per-node=1GB\n',
+    settings={'config.properties':'coordinator=true\nnode-scheduler.include-coordinator=true\nhttp-server.http.port=8080\ndiscovery.uri=http://trino:8080\nquery.max-memory=2GB\nquery.max-memory-per-node=2GB\n',
         'jvm.config':'-server\n-Xmx3G\n-XX:+UseG1GC\n','node.properties':'node.environment=aws\nnode.id=trino-1\nnode.data-dir=/tmp/trino\n'}
     objects.append(meta('ConfigMap','trino-config','gh',data=settings))
     env = envsecret("gh-trino-credentials", secret_requirements(config)[2]["keys"])
