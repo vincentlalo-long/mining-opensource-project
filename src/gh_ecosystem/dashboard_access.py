@@ -7,6 +7,7 @@ import shlex
 import shutil
 import subprocess
 import time
+import urllib.request
 from dataclasses import replace
 from pathlib import Path
 
@@ -89,6 +90,43 @@ def _wait_for_nodes(target, kubectl, timeout_seconds):
         time.sleep(3)
 
 
+def _probe_node_healthz(base, node, timeout_seconds=60):
+    """Wait until kubelet :10250 is reachable, returning 'ok' or 'tls_mismatch'."""
+    deadline = time.monotonic() + timeout_seconds
+    last_detail = ""
+    while True:
+        probe = subprocess.run(
+            [*base, "get", "--raw", f"/api/v1/nodes/{node}/proxy/healthz"],
+            text=True, capture_output=True, timeout=15, check=False,
+        )
+        detail = ((probe.stderr or "") + (probe.stdout or "")).strip()
+        if probe.returncode == 0:
+            return "ok", detail
+        if _is_tls_cert_mismatch(detail):
+            return "tls_mismatch", detail
+        last_detail = detail
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Timed out probing kubelet healthz on {node}: {last_detail}")
+        time.sleep(3)
+
+
+def _wait_for_superset_http(port=SUPERSET_PORT, timeout_seconds=60):
+    deadline = time.monotonic() + timeout_seconds
+    url = f"http://127.0.0.1:{port}/health"
+    last_error = ""
+    while True:
+        try:
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                if resp.status == 200:
+                    return
+                last_error = f"HTTP {resp.status}"
+        except OSError as exc:
+            last_error = str(exc)
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Superset forward on 127.0.0.1:{port} did not become healthy: {last_error}")
+        time.sleep(3)
+
+
 def recover_host(target, *, timeout_seconds=120):
     """Refresh any k3d node with a stale kubelet TLS cert after EC2 reboot, then start port-forward."""
     from gh_ecosystem.aws_bootstrap import require_ec2
@@ -107,11 +145,8 @@ def recover_host(target, *, timeout_seconds=120):
     restarted = []
     base = _kubectl_base(target, kubectl)
     for node in nodes:
-        probe = subprocess.run(
-            [*base, "get", "--raw", f"/api/v1/nodes/{node}/proxy/healthz"],
-            text=True, capture_output=True, timeout=15, check=False,
-        )
-        if probe.returncode != 0 and _is_tls_cert_mismatch((probe.stderr or "") + (probe.stdout or "")):
+        state, _ = _probe_node_healthz(base, node, timeout_seconds=min(60, timeout_seconds))
+        if state == "tls_mismatch":
             print(f"Refreshing stale kubelet TLS certificate on {node}...")
             subprocess.run([docker, "restart", node], check=True, timeout=60)
             restarted.append(node)
@@ -124,15 +159,12 @@ def recover_host(target, *, timeout_seconds=120):
                 check=True, timeout=190,
             )
         for node in restarted:
-            verify = subprocess.run(
-                [*base, "get", "--raw", f"/api/v1/nodes/{node}/proxy/healthz"],
-                text=True, capture_output=True, timeout=15, check=False,
-            )
-            if verify.returncode != 0:
-                detail = (verify.stderr or verify.stdout or "").strip()
+            state, detail = _probe_node_healthz(base, node, timeout_seconds=60)
+            if state != "ok":
                 raise RuntimeError(f"Node {node} kubelet healthz still failing after restart: {detail}")
 
     start_host_forward(target)
+    _wait_for_superset_http(SUPERSET_PORT, timeout_seconds=60)
     return restarted
 
 
