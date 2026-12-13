@@ -112,13 +112,27 @@ To open the Superset dashboard in a browser (the k3d services use ClusterIP with
 
 1. Forward port `8088` to the Superset service:
    ```bash
-   kubectl -n gh port-forward svc/superset 8088:8088
+   make dashboard CONFIG=config/local.yml
    ```
 2. Retrieve the generated `admin` password:
    ```bash
    kubectl -n gh get secret superset-secret -o jsonpath='{.data.SUPERSET_ADMIN_PASSWORD}' | base64 -d; echo
    ```
 3. Open `http://localhost:8088/superset/dashboard/gh-ecosystem-mandatory-analytics/` and sign in as `admin`.
+
+For the AWS deployment, start the loopback forwarder from the EC2 checkout after boot:
+
+```bash
+sudo env KUBECONFIG=/root/gh-kubeconfig.yaml make dashboard-host CONFIG=/etc/gh/runtime-long-run.yml
+```
+
+On your laptop, keep this tunnel open while using the dashboard. Install the AWS CLI and Session Manager plugin first. Use `PY=python` on Windows if your Python executable is named `python`.
+
+```powershell
+make dashboard DASHBOARD_MODE=ssm INSTANCE_ID=<instance-id> AWS_REGION=<region> AWS_PROFILE=gh-owner PY=python
+```
+
+Replace the instance and region placeholders before running the command. Set `DASHBOARD_PORT` if the laptop's port 8088 is already in use, then use that port in the dashboard URL.
 
 #### Operations & Maintenance
 

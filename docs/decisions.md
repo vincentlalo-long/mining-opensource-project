@@ -220,3 +220,7 @@ Polling cần GetCommandInvocation với resource wildcard giới hạn vùng; k
 Giữ luồng session tường minh của D-033 cho bootstrap ngắn và rollback. Chế độ `rotating-profile` dùng IAM role đã ghim của EC2 để gia hạn bốn phiên workload hiện có. Spark và Trino đọc phiên qua profile riêng được mount theo namespace. Ingest đọc profile chỉ root truy cập trên host. Việc gia hạn cập nhật các Secret riêng của profile, giữ mật khẩu ứng dụng trong Secret hiện có. Nghiệm thu cloud phải kiểm tra ứng dụng đang chạy vượt thời điểm hết hạn của phiên ban đầu.
 
 `make backfill` chốt checkpoint sau khi mỗi batch Bronze qua đối chiếu Trino, rồi chạy Silver và Gold khi đã đủ phạm vi. `make aws-cache` đối chiếu UUID scratch và checksum khi sao chép cache. Phép đo capacity dùng một archive UTC trong warehouse demo và một Iceberg snapshot cố định.
+
+## D-035 — Mở dashboard qua cổng loopback
+
+Dùng `make dashboard` cho laptop. Cụm k3d cục bộ chuyển tiếp thẳng qua kubectl. Với AWS, laptop mở tunnel Session Manager và `make dashboard-host` trên EC2 quản lý tiến trình kubectl bằng unit systemd tạm, tự khởi động lại khi kết nối tới pod bị ngắt. Unit chỉ lắng nghe loopback và cần khởi động lại sau reboot.
