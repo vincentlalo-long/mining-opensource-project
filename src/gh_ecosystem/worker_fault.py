@@ -6,6 +6,7 @@ identity, injects one worker-pod deletion, and records observed evidence.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
@@ -274,7 +275,11 @@ def run_arm(config, target, *, inject, proof, poll_interval=2.0, monotonic=time.
     """Run exactly one owned driver, with at most one guarded worker deletion."""
     name = 'worker-fault-' + uuid.uuid4().hex[:12]
     proof['driver_job'] = name
-    uid = _submit(target, config, name)
+    submission_config = copy.deepcopy(config)
+    if inject:
+        submission_config['worker_experiment']['recovery_timeout_seconds'] = (
+            config['spark']['job_timeout_seconds'])
+    uid = _submit(target, submission_config, name)
     proof['driver_uid'] = uid
     started = monotonic()
     deadline = started + config['spark']['job_timeout_seconds']
@@ -288,7 +293,9 @@ def run_arm(config, target, *, inject, proof, poll_interval=2.0, monotonic=time.
                 raise ValueError('Owned driver Job UID changed')
             status = job.get('status', {})
             if status.get('failed'):
-                raise RuntimeError('Owned worker benchmark driver failed')
+                proof['driver_status'] = status
+                proof['driver_log_tail'] = logs[-16000:]
+                raise RuntimeError(f'Owned worker benchmark driver {name} failed\n{logs[-4000:]}')
             if injected_at is not None:
                 recent = logs[prior_logs:]
                 proof['loss_line'] = proof.get('loss_line') or loss_line(recent, proof['victim'])

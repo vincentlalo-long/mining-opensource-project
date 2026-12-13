@@ -388,3 +388,23 @@ class RuntimeAndPublicationTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FailedDriverEvidenceTests(unittest.TestCase):
+    def test_failed_driver_preserves_logs_and_config_is_not_mutated(self):
+        cfg = config()
+        original = copy.deepcopy(cfg)
+        proof = {}
+        with patch.object(fault, '_submit', return_value='owned-uid') as submit, \
+                patch.object(fault, '_job_state', return_value=(
+                    {'metadata': {'uid': 'owned-uid'}, 'status': {'failed': 1}},
+                    'Traceback: original driver failure')), \
+                patch.object(fault, 'delete_with_uid') as delete:
+            with self.assertRaisesRegex(RuntimeError, 'original driver failure'):
+                fault.run_arm(cfg, resolve_target(cfg), inject=True, proof=proof)
+        self.assertIn('original driver failure', proof['driver_log_tail'])
+        self.assertEqual(proof['driver_status']['failed'], 1)
+        self.assertEqual(cfg, original)
+        self.assertEqual(submit.call_args.args[1]['worker_experiment']
+                         ['recovery_timeout_seconds'], cfg['spark']['job_timeout_seconds'])
+        self.assertEqual(delete.call_args.args[1:3], ('jobs', proof['driver_job']))

@@ -177,3 +177,40 @@ class WorkerExperimentTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'identity'):
                     workers.run_worker_experiment(cfg, Path('fixture.yml'))
             self.assertEqual(list(Path(directory).iterdir()), [])
+
+
+class ExecutorRecoveryTests(unittest.TestCase):
+    def test_waits_for_replacement_after_query(self):
+        clock = [0.0]
+        def sleep(seconds):
+            clock[0] += seconds
+        with patch.object(workers, '_fetch_spark_ui_json',
+                          side_effect=[inventory()[:2], inventory()]) as fetch:
+            result = workers.wait_for_executor_inventory(
+                object(), expected_workers=2, timeout_seconds=5,
+                monotonic=lambda: clock[0], sleep=sleep)
+        self.assertEqual(result['worker_count'], 2)
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(clock[0], 1)
+
+    def test_missing_replacement_fails_at_deadline(self):
+        clock = [0.0]
+        with patch.object(workers, '_fetch_spark_ui_json', return_value=inventory()[:2]):
+            with self.assertRaises(workers.ExecutorPlacementError):
+                workers.wait_for_executor_inventory(
+                    object(), expected_workers=2, timeout_seconds=2,
+                    monotonic=lambda: clock[0],
+                    sleep=lambda seconds: clock.__setitem__(0, clock[0]+seconds))
+        self.assertEqual(clock[0], 2)
+
+    def test_regular_benchmark_keeps_strict_placement(self):
+        with patch.object(workers, '_fetch_spark_ui_json', return_value=inventory()[:2]):
+            with self.assertRaises(workers.ExecutorPlacementError):
+                workers.wait_for_executor_inventory(object(), expected_workers=2)
+
+    def test_invalid_inventory_is_not_retried(self):
+        with patch.object(workers, '_fetch_spark_ui_json', return_value=None) as fetch:
+            with self.assertRaisesRegex(ValueError, 'unavailable'):
+                workers.wait_for_executor_inventory(
+                    object(), expected_workers=2, timeout_seconds=10)
+        self.assertEqual(fetch.call_count, 1)

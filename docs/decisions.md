@@ -224,3 +224,10 @@ Giữ luồng session tường minh của D-033 cho bootstrap ngắn và rollbac
 ## D-035 — Mở dashboard qua cổng loopback
 
 Dùng `make dashboard` cho laptop. Cụm k3d cục bộ chuyển tiếp thẳng qua kubectl. Với AWS, laptop mở tunnel Session Manager và `make dashboard-host` trên EC2 quản lý tiến trình kubectl bằng unit systemd tạm, tự khởi động lại khi kết nối tới pod bị ngắt. Unit chỉ lắng nghe loopback và cần khởi động lại sau reboot.
+
+
+## D-036  Chờ executor thay thế trong demo lỗi worker
+
+Demo fault dùng cùng truy vấn và snapshot với baseline. Sau khi truy vấn hoàn thành, chỉ nhánh có gây lỗi chờ đủ executor đăng ký lại, trong giới hạn timeout của job đã cấu hình. Thời gian chờ không cộng vào thời gian query collect; thời gian phục hồi đầu-cuối vẫn bao gồm việc worker thay thế đăng ký với Spark Master. Benchmark thông thường tiếp tục kiểm tra placement ngay lập tức.
+
+Giữ nguyên đối soát digest, bằng chứng executor bị mất, task được chạy lại và UID worker thay thế. Nếu driver thất bại, lưu trạng thái Job và phần cuối log vào evidence trước khi xóa đúng Job do harness tạo. Không ghi lần thất bại thành phép đo thành công.

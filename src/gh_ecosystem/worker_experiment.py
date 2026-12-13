@@ -78,6 +78,29 @@ def validate_worker_config(config):
     return settings
 
 
+
+class ExecutorPlacementError(ValueError):
+    """The active executors do not yet match the required worker placement."""
+
+
+def wait_for_executor_inventory(spark, *, expected_workers, timeout_seconds=0,
+                                monotonic=time.monotonic, sleep=time.sleep):
+    """Wait for replacement executors without including the wait in query timing."""
+    if (isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float))
+            or not math.isfinite(timeout_seconds) or timeout_seconds < 0):
+        raise ValueError('Executor recovery timeout must be finite and non-negative')
+    deadline = monotonic() + timeout_seconds
+    while True:
+        try:
+            return executor_inventory(_fetch_spark_ui_json(spark, 'executors'),
+                                      expected_workers=expected_workers)
+        except ExecutorPlacementError:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise
+            sleep(min(1.0, remaining))
+
+
 def executor_inventory(payload, *, expected_workers):
     """Require one active executor per distinct worker host; never infer missing counts."""
     if not isinstance(payload, list):
@@ -100,7 +123,7 @@ def executor_inventory(payload, *, expected_workers):
     hosts = {item['host'] for item in executors}
     identifiers = {item['id'] for item in executors}
     if len(executors) != expected_workers or len(hosts) != expected_workers or len(identifiers) != expected_workers:
-        raise ValueError('Actual Spark executor/worker placement differs from expected_workers')
+        raise ExecutorPlacementError('Actual Spark executor/worker placement differs from expected_workers')
     return {'worker_count': len(hosts), 'total_cores': sum(item['total_cores'] for item in executors),
             'executors': sorted(executors, key=lambda item: item['id'])}
 
@@ -201,8 +224,9 @@ def run_worker_benchmark(config, *, spark=None):
         rows = query.collect()
         elapsed = time.perf_counter() - started
         print(f'WORKER_QUERY_FINISHED={app_id}', flush=True)
-        after = executor_inventory(_fetch_spark_ui_json(spark, 'executors'),
-                                   expected_workers=settings['expected_workers'])
+        after = wait_for_executor_inventory(
+            spark, expected_workers=settings['expected_workers'],
+            timeout_seconds=settings.get('recovery_timeout_seconds', 0))
         digest = result_digest(rows)
         expected = settings.get('expected_result_digest')
         if expected is not None and digest != expected:

@@ -1,24 +1,24 @@
 {
   "issue": "https://github.com/vincentlalo-long/mining-opensource-project/issues/19",
-  "run_id": "df42cbbc-22b1-4d9a-9070-fe341f0e0242",
-  "recorded_at": "2026-12-08T03:29:29.378524Z",
-  "config": "config/local.yml",
-  "source_hour": "2024-01-01-0",
+  "run_id": "f460f329-ab4b-491b-adf2-35452eb20f27",
+  "recorded_at": "2026-12-13T05:10:07.570190Z",
+  "config": "/etc/gh/runtime-long-run.yml",
+  "source_hour": "2024-01-31-23",
   "source_table": "iceberg.gold.event_volume_daily",
   "dashboard_url": "http://localhost:8088/superset/dashboard/gh-ecosystem-mandatory-analytics/",
   "gold_rows": 15,
-  "gold_event_count": 153619,
+  "gold_event_count": 5401945,
   "trino": {
     "catalog": "iceberg",
     "schema": "gold",
     "table": "event_volume_daily",
     "rows": 15,
-    "event_count": 153619,
+    "event_count": 5401945,
     "dates": 1,
     "tables": {
       "event_volume_daily": {
         "rows": 15,
-        "event_count": 153619,
+        "event_count": 5401945,
         "dates": 1
       },
       "active_repositories_daily": {
@@ -26,37 +26,37 @@
         "dates": 1
       },
       "temporal_activity": {
-        "rows": 15,
-        "event_count": 153619,
+        "rows": 360,
+        "event_count": 5401945,
         "dates": 1
       },
       "repository_activity_daily": {
-        "rows": 59125,
-        "event_count": 153619,
+        "rows": 919769,
+        "event_count": 5401945,
         "dates": 1
       },
       "contributor_concentration_daily": {
-        "rows": 59125,
+        "rows": 919769,
         "dates": 1
       },
       "repository_growth_daily": {
-        "rows": 59125,
+        "rows": 919769,
         "dates": 1
       },
       "issue_pr_relationships_daily": {
-        "rows": 1738,
+        "rows": 27136,
         "dates": 1
       },
       "community_development_daily": {
-        "rows": 59125,
+        "rows": 919769,
         "dates": 1
       }
     }
   },
   "query_pack": {
-    "event_volume_by_type": 15,
-    "active_repositories_daily": 1,
-    "temporal_activity_hourly": 15,
+    "event_volume_by_type": 465,
+    "active_repositories_daily": 31,
+    "temporal_activity_hourly": 11160,
     "repository_activity_patterns": 50,
     "community_development_daily": 50,
     "contributor_concentration_daily": 50,
@@ -88,15 +88,15 @@
         "chart_sample": [
           {
             "event_type": "PushEvent",
-            "Event count": 110370
+            "Event count": 97509316
           },
           {
             "event_type": "CreateEvent",
-            "Event count": 12107
+            "Event count": 15576672
           },
           {
             "event_type": "PullRequestEvent",
-            "Event count": 9613
+            "Event count": 8764352
           }
         ]
       },
@@ -105,11 +105,19 @@
         "slice_name": "Active repositories over time",
         "table_name": "active_repositories_daily",
         "chart_url": "http://localhost:8088/explore/?slice_id=2",
-        "chart_rows": 1,
+        "chart_rows": 31,
         "chart_sample": [
           {
             "event_date": 1704067200000.0,
-            "Active repositories": 59125
+            "Active repositories": 587787
+          },
+          {
+            "event_date": 1704153600000.0,
+            "Active repositories": 758797
+          },
+          {
+            "event_date": 1704240000000.0,
+            "Active repositories": 797170
           }
         ]
       },
@@ -118,22 +126,22 @@
         "slice_name": "Hourly event activity (UTC)",
         "table_name": "temporal_activity",
         "chart_url": "http://localhost:8088/explore/?slice_id=3",
-        "chart_rows": 15,
+        "chart_rows": 360,
         "chart_sample": [
           {
             "event_hour": 0,
-            "event_type": "GollumEvent",
-            "Event count": 67
+            "event_type": "PullRequestReviewEvent",
+            "Event count": 82078
+          },
+          {
+            "event_hour": 0,
+            "event_type": "WatchEvent",
+            "Event count": 176586
           },
           {
             "event_hour": 0,
             "event_type": "PullRequestEvent",
-            "Event count": 9613
-          },
-          {
-            "event_hour": 0,
-            "event_type": "ReleaseEvent",
-            "Event count": 858
+            "Event count": 317348
           }
         ]
       },
@@ -145,31 +153,31 @@
         "chart_rows": 50,
         "chart_sample": [
           {
+            "event_date": 1704326400000.0,
+            "repo_id": 738476449,
+            "Event count": 92924,
+            "Unique contributors": 1,
+            "Pushes": 92924,
+            "Issues": 0,
+            "Pull requests": 0,
+            "Forks": 0
+          },
+          {
+            "event_date": 1706140800000.0,
+            "repo_id": 636660996,
+            "Event count": 88646,
+            "Unique contributors": 1,
+            "Pushes": 0,
+            "Issues": 0,
+            "Pull requests": 0,
+            "Forks": 0
+          },
+          {
             "event_date": 1704067200000.0,
             "repo_id": 737073817,
-            "Event count": 3514,
+            "Event count": 81638,
             "Unique contributors": 1,
-            "Pushes": 3514,
-            "Issues": 0,
-            "Pull requests": 0,
-            "Forks": 0
-          },
-          {
-            "event_date": 1704067200000.0,
-            "repo_id": 737072728,
-            "Event count": 3497,
-            "Unique contributors": 1,
-            "Pushes": 3497,
-            "Issues": 0,
-            "Pull requests": 0,
-            "Forks": 0
-          },
-          {
-            "event_date": 1704067200000.0,
-            "repo_id": 737073761,
-            "Event count": 3482,
-            "Unique contributors": 1,
-            "Pushes": 3482,
+            "Pushes": 81638,
             "Issues": 0,
             "Pull requests": 0,
             "Forks": 0
@@ -184,28 +192,28 @@
         "chart_rows": 50,
         "chart_sample": [
           {
-            "event_date": 1704067200000.0,
-            "repo_id": 599731589,
-            "Active contributors": 42,
-            "New contributors": 42,
-            "Returning contributors": 0,
-            "New contributor share": 1.0
+            "event_date": 1706140800000.0,
+            "repo_id": 340547520,
+            "Active contributors": 3975,
+            "New contributors": 3872,
+            "Returning contributors": 103,
+            "New contributor share": 0.9740880503144654
           },
           {
-            "event_date": 1704067200000.0,
-            "repo_id": 385637027,
-            "Active contributors": 41,
-            "New contributors": 41,
-            "Returning contributors": 0,
-            "New contributor share": 1.0
+            "event_date": 1706227200000.0,
+            "repo_id": 340547520,
+            "Active contributors": 3033,
+            "New contributors": 2946,
+            "Returning contributors": 87,
+            "New contributor share": 0.9713155291790306
           },
           {
-            "event_date": 1704067200000.0,
-            "repo_id": 83222441,
-            "Active contributors": 28,
-            "New contributors": 28,
-            "Returning contributors": 0,
-            "New contributor share": 1.0
+            "event_date": 1704326400000.0,
+            "repo_id": 725089041,
+            "Active contributors": 3010,
+            "New contributors": 2997,
+            "Returning contributors": 13,
+            "New contributor share": 0.9956810631229236
           }
         ]
       },
@@ -217,20 +225,20 @@
         "chart_rows": 50,
         "chart_sample": [
           {
-            "event_date": 1704067200000.0,
-            "repo_id": 2396446,
+            "event_date": 1705017600000.0,
+            "repo_id": 613954872,
             "Top contributor share": 1.0,
             "Contributor HHI": 1.0
           },
           {
-            "event_date": 1704067200000.0,
-            "repo_id": 2304875,
+            "event_date": 1705017600000.0,
+            "repo_id": 613943111,
             "Top contributor share": 1.0,
             "Contributor HHI": 1.0
           },
           {
-            "event_date": 1704067200000.0,
-            "repo_id": 21716,
+            "event_date": 1705017600000.0,
+            "repo_id": 613909564,
             "Top contributor share": 1.0,
             "Contributor HHI": 1.0
           }
@@ -244,28 +252,28 @@
         "chart_rows": 50,
         "chart_sample": [
           {
-            "event_date": 1704067200000.0,
-            "repo_id": 737073817,
-            "Event count": 3514,
-            "Previous day events": 0,
-            "Relative growth": null,
+            "event_date": 1706227200000.0,
+            "repo_id": 599568669,
+            "Event count": 1494,
+            "Previous day events": 1,
+            "Relative growth": 1493.0,
             "Growth rank": 1
           },
           {
-            "event_date": 1704067200000.0,
-            "repo_id": 737072728,
-            "Event count": 3497,
-            "Previous day events": 0,
-            "Relative growth": null,
-            "Growth rank": 2
+            "event_date": 1704931200000.0,
+            "repo_id": 380724876,
+            "Event count": 965,
+            "Previous day events": 3,
+            "Relative growth": 320.6666666666667,
+            "Growth rank": 1
           },
           {
-            "event_date": 1704067200000.0,
-            "repo_id": 737073761,
-            "Event count": 3482,
-            "Previous day events": 0,
-            "Relative growth": null,
-            "Growth rank": 3
+            "event_date": 1705017600000.0,
+            "repo_id": 736519245,
+            "Event count": 34716,
+            "Previous day events": 16,
+            "Relative growth": 2168.75,
+            "Growth rank": 1
           }
         ]
       },
@@ -277,31 +285,31 @@
         "chart_rows": 50,
         "chart_sample": [
           {
-            "event_date": 1704067200000.0,
-            "repo_id": 2045207,
-            "Explicit links": 435,
+            "event_date": 1706572800000.0,
+            "repo_id": 352916005,
+            "Explicit links": 105766,
             "Closing links": 0,
-            "Linked PRs": 33,
-            "Linked issues": 294,
+            "Linked PRs": 4677,
+            "Linked issues": 2929,
             "Observed issue matches": 0
           },
           {
-            "event_date": 1704067200000.0,
-            "repo_id": 520294416,
-            "Explicit links": 420,
+            "event_date": 1706659200000.0,
+            "repo_id": 352916005,
+            "Explicit links": 65886,
             "Closing links": 0,
-            "Linked PRs": 24,
-            "Linked issues": 21,
+            "Linked PRs": 2898,
+            "Linked issues": 1955,
             "Observed issue matches": 0
           },
           {
-            "event_date": 1704067200000.0,
-            "repo_id": 467511500,
-            "Explicit links": 309,
-            "Closing links": 0,
-            "Linked PRs": 7,
-            "Linked issues": 191,
-            "Observed issue matches": 0
+            "event_date": 1705449600000.0,
+            "repo_id": 246203444,
+            "Explicit links": 25009,
+            "Closing links": 25006,
+            "Linked PRs": 10,
+            "Linked issues": 7953,
+            "Observed issue matches": 23768
           }
         ]
       }
