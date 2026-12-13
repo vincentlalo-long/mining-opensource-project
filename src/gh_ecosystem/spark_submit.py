@@ -254,6 +254,18 @@ def cluster_job(config, name, hour=None, *, job="bronze", target=None):
 
 def parse_result(logs, *, marker="BRONZE_RESULT="):
     matches = [line.split(marker, 1)[1] for line in logs.splitlines() if marker in line]
+    part_marker = marker.rstrip("=") + "_PART="
+    parts = [line.split(part_marker, 1)[1] for line in logs.splitlines() if part_marker in line]
+    if parts and not matches:
+        payload = []
+        offset = 0
+        for part in parts:
+            position, chunk = part.split(":", 1)
+            if position != str(offset):
+                raise ValueError("Missing or out-of-order Spark result chunk")
+            payload.append(chunk)
+            offset += len(chunk)
+        matches = ["".join(payload)]
     if len(matches) != 1:
         raise ValueError(f"Expected exactly one {marker.rstrip('=')} in Spark logs")
     result = json.loads(matches[0])

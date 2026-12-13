@@ -178,7 +178,8 @@ def build_gold(config_path, *, spark=None):
             "partition_fields": partition_fields,
             "data_files": data_files,
         }
-        print("GOLD_RESULT=" + json.dumps(result, ensure_ascii=False), flush=True)
+        from gh_ecosystem.spark_result import emit_result
+        emit_result("GOLD_RESULT=", result)
         return result
     finally:
         unpersist_mandatory_tables(prepared_mandatory)

@@ -175,7 +175,8 @@ def build_bronze(config_path, hour=None, *, spark=None):
                   "source_files": source_files, "total_events": raw_count, "table_count": written.count(),
                   "partitions": partitions, "partition_fields": partition_fields,
                   "data_files": [r["file_path"] for r in spark.table(table + ".files").select("file_path").collect()]}
-        print("BRONZE_RESULT=" + json.dumps(result, ensure_ascii=False), flush=True)
+        from gh_ecosystem.spark_result import emit_result
+        emit_result("BRONZE_RESULT=", result)
         return result
     finally:
         if incoming is not None:
