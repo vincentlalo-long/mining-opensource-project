@@ -168,6 +168,15 @@ serve: ## verify all gold tables in Trino and provision the Superset dashboard
 	$(call require,src/gh_ecosystem/serving.py)
 	$(PY) -m gh_ecosystem.serving --config $(CONFIG) --hour $(SMOKE_HOUR)
 
+DASHBOARD_MODE ?= local
+DASHBOARD_PORT ?= 8088
+.PHONY: dashboard dashboard-host
+dashboard: ## forward Superset to the laptop via local k3d or an AWS SSM session
+	$(PY) -m gh_ecosystem.dashboard_access "$(DASHBOARD_MODE)" --config "$(CONFIG)" --port "$(DASHBOARD_PORT)" --instance-id "$(INSTANCE_ID)" --region "$(AWS_REGION)" --profile "$(AWS_PROFILE)"
+
+dashboard-host: ## start the restartable Superset forwarder on EC2
+	$(PY) -m gh_ecosystem.dashboard_access host --config "$(CONFIG)"
+
 all: ## run ingest -> bronze -> silver -> gold for the FROM..TO hour range
 	$(call require,src/gh_ecosystem/pipeline.py)
 	$(PY) -m gh_ecosystem.pipeline --from "$(FROM)" --to "$(TO)" --config "$(CONFIG)"
