@@ -143,7 +143,11 @@ def manifests(config):
     catalogs=_configmap_yaml(Path('k8s/aws/trino-catalogs.yaml'))
     objects.append(meta('ConfigMap','gh-aws-trino-catalogs','gh',data=catalogs))
     settings={'config.properties':'coordinator=true\nnode-scheduler.include-coordinator=true\nhttp-server.http.port=8080\ndiscovery.uri=http://trino:8080\nquery.max-memory=2GB\nquery.max-memory-per-node=2GB\n',
-        'jvm.config':'-server\n-Xmx3G\n-XX:+UseG1GC\n','node.properties':'node.environment=aws\nnode.id=trino-1\nnode.data-dir=/tmp/trino\n'}
+        'jvm.config':'-server\n-Xmx8G\n-XX:+UseG1GC\n','node.properties':'node.environment=aws\nnode.id=trino-1\nnode.data-dir=/tmp/trino\n',
+        'resource-groups.properties':'resource-groups.configuration-manager=file\nresource-groups.config-file=/etc/trino/resource-groups.json\n',
+        'resource-groups.json':json.dumps({'rootGroups':[{'name':'dashboard','softMemoryLimit':'70%',
+            'hardConcurrencyLimit':2,'maxQueued':100,'schedulingPolicy':'fair'}],
+            'selectors':[{'group':'dashboard'}]})}
     objects.append(meta('ConfigMap','trino-config','gh',data=settings))
     env = envsecret("gh-trino-credentials", secret_requirements(config)[2]["keys"])
     env.append({"name": "AWS_REGION", "value": config["storage"]["s3_region"]})
@@ -156,7 +160,7 @@ def manifests(config):
                 {'name':f'GH_{scope.upper()}_JDBC_READER','value':f'gh_{scope}_reader'},
                 {'name':f'GH_{scope.upper()}_WAREHOUSE','value':b['warehouses'][scope]},
                 {'name':f'GH_{scope.upper()}_S3_READER_ROLE','value':b['reader_role_arns'][scope]}]
-    objects += [deployment('trino','gh',images['trino'],[8080],env=env,memory='4Gi',cpu='2',
+    objects += [deployment('trino','gh',images['trino'],[8080],env=env,memory='10Gi',cpu='2',
         volumes=[{'name':'config','configMap':{'name':'trino-config'}},{'name':'catalogs','configMap':{'name':'gh-aws-trino-catalogs'}}],
         mounts=[{'name':'config','mountPath':'/etc/trino/'+key,'subPath':key} for key in settings]+
                [{'name':'catalogs','mountPath':'/etc/trino/catalog','readOnly':True}]),service('trino','gh',[('http',8080)])]
